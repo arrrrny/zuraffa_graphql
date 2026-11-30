@@ -10,9 +10,9 @@ Before you begin, ensure your development environment meets the following requir
 |---|---|---|
 | Dart SDK | `^3.11.0` | Declared in `pubspec.yaml` |
 | zuraffa (core) | `^7.6.1` | Required peer dependency |
-| Sibling checkout | `../zuraffa` | Needed for local development (`dart pub get`, `dart test`) |
+| Sibling checkout | `../zuraffa` | Optional development convention only — `pubspec.yaml` carries no `path:` override, so `dart pub get` resolves the hosted `^7.6.1`. See [Enabling the GraphQL Capability and Sibling Core Setup](3-enabling-the-graphql-capability-and-sibling-core-setup). |
 
-If you are developing locally (not consuming from pub.dev), you need a sibling checkout of the core Zuraffa repository alongside this one. Your directory layout should look like this:
+If you are developing locally (not consuming from pub.dev), the documented convention is a sibling checkout of the core Zuraffa repository alongside this one — though the current `pubspec.yaml` has no `path:` override, so the hosted `^7.6.1` resolves without it (see [Enabling the GraphQL Capability and Sibling Core Setup](3-enabling-the-graphql-capability-and-sibling-core-setup)). The conventional directory layout looks like this:
 
 ```text
 ~/Developer/
@@ -235,7 +235,7 @@ When subscriptions are enabled in your configuration, `SubscriptionStream<T>` co
 final stream = SubscriptionStream<Product>(
   client: client,
   document: subscriptionDocument,
-  parser: (data) => \$Product.fromJson(data['productUpdated']),
+  parser: (data) => $Product.fromJson(data['productUpdated']),
 );
 
 // Use as a SignalResult for reactive UI updates

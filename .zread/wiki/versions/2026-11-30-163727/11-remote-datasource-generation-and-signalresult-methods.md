@@ -37,6 +37,8 @@ The `generate` method first computes two booleans that gate the emitted surface:
 | `errorConfig` | `ErrorMappingConfig?` | When set and a union operation exists, emits the `_errorConfig` field, a `_mapError` helper, and `__typename`-based dispatch. |
 | `documentsImportPath` | `String` (default `graphql/documents.dart`) | Import path for the generated `DocumentNode` constants file; only added when a method references a document. |
 
+The `documentsImportPath` is emitted verbatim as a Dart import, so it is resolved **relative to the generated datasource file's own directory** — with the default `graphql/documents.dart`, a datasource at `lib/graphql/datasources/product_datasource.dart` imports `lib/graphql/datasources/graphql/documents.dart`. The pages that show the documents output at `lib/graphql/documents.dart` therefore assume a `documentsImportPath` tuned to that layout (as `test/track_3_5_golden_test.dart` does); the default itself is only the literal string, not a guarantee about where the file lands.
+
 The `generate` call itself takes the domain `name` plus four operation lists — `queries`, `mutations`, `subscriptions`, and `watches`. The class name is derived as `$<name>Datasource`, and a single `_client` field of type `GraphQLClient` is injected through a `toThis` constructor parameter. Sources: [datasource_generator.dart](lib/src/datasource_generator.dart#L20-L44), [datasource_generator.dart](lib/src/datasource_generator.dart#L100-L129)
 
 ## Query and Mutation Method Bodies

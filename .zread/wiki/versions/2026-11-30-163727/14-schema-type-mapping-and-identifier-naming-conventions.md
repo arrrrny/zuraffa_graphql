@@ -50,7 +50,7 @@ Before mapping can be understood, the shape of the input must be precise. Every 
 | `GraphQLListType` | `list` | true | false | element's `innerType` |
 | `GraphQLNonNullType` | `nonNull` | false | true | inner's `innerType` |
 
-Sources: [graphql_type.dart](../../.pub-cache/hosted/pub.dev/zuraffa-7.6.1/lib/src/graphql/types/graphql_type.dart#L3-L24), [graphql_type.dart](../../.pub-cache/hosted/pub.dev/zuraffa-7.6.1/lib/src/graphql/types/graphql_type.dart#L127-L172)
+Sources: [graphql_type.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/graphql/types/graphql_type.dart#L3-L24), [graphql_type.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/graphql/types/graphql_type.dart#L127-L172)
 
 ## Type Mapping: `mapType` and the Nullability Rules
 
@@ -84,7 +84,7 @@ The following table traces representative GraphQL types through `mapType` to the
 | `Product!` | `Product` | non-null object |
 | `[Product!]!` | `List<Product>` | non-null list of non-null objects |
 
-Sources: [type_mapper.dart](../../.pub-cache/hosted/pub.dev/zuraffa-7.6.1/lib/src/graphql/mapping/type_mapper.dart#L69-L108), [golden_test.dart](test/golden_test.dart#L133-L165)
+Sources: [type_mapper.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/graphql/mapping/type_mapper.dart#L69-L108), [golden_test.dart](test/golden_test.dart#L133-L165)
 
 ## Scalar Mapping and Custom Scalar Overrides
 
@@ -101,7 +101,7 @@ Scalar resolution is a layered lookup that runs inside `_mapScalarName`. The ord
 | `DateTime` (overridden) | e.g. `String` | `graphql.scalarMap` override wins |
 | `URL` (custom, unmapped) | `String` | unknown-scalar fallback |
 
-Sources: [type_mapper.dart](../../.pub-cache/hosted/pub.dev/zuraffa-7.6.1/lib/src/graphql/mapping/type_mapper.dart#L28-L55), [type_mapper.dart](../../.pub-cache/hosted/pub.dev/zuraffa-7.6.1/lib/src/graphql/mapping/type_mapper.dart#L139-L153)
+Sources: [type_mapper.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/graphql/mapping/type_mapper.dart#L28-L55), [type_mapper.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/graphql/mapping/type_mapper.dart#L139-L153)
 
 ## Named Types and the Zorphy `$` Prefix Upgrade
 
@@ -117,7 +117,7 @@ Sources: [type_mapper.dart](../../.pub-cache/hosted/pub.dev/zuraffa-7.6.1/lib/sr
 
 The `$` and `$$` prefixes are not cosmetic: they are the naming contract that lets the generator distinguish a generated wrapper class (`$Product`) from a sealed union base (`$$AddItemToOrderResult`) and from a plain enum, all within the same type-string algebra. The golden tests assert these exact prefixes, confirming they are load-bearing identifiers rather than incidental formatting.
 
-Sources: [codegen_types.dart](../../.pub-cache/hosted/pub.dev/zuraffa-7.6.1/lib/src/graphql/codegen/codegen_types.dart#L3-L21), [datasource_generator.dart](lib/src/datasource_generator.dart#L183-L201), [track_3_4_golden_test.dart](test/track_3_4_golden_test.dart#L152-L168)
+Sources: [codegen_types.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/graphql/codegen/codegen_types.dart#L3-L21), [datasource_generator.dart](lib/src/datasource_generator.dart#L183-L201), [track_3_4_golden_test.dart](test/track_3_4_golden_test.dart#L152-L168)
 
 ## Identifier Naming Conventions and Reserved-Word Escapes
 
@@ -148,7 +148,7 @@ Casing conversion itself is segment-based: the input is split on any run of non-
 | `String` | class | `String$` | `$` suffix (built-in type) |
 | `List` | class | `List$` | `$` suffix (built-in type) |
 
-Sources: [dart_type_namer.dart](../../.pub-cache/hosted/pub.dev/zuraffa-7.6.1/lib/src/graphql/mapping/dart_type_namer.dart#L18-L123), [type_mapper.dart](../../.pub-cache/hosted/pub.dev/zuraffa-7.6.1/lib/src/graphql/mapping/type_mapper.dart#L199-L207)
+Sources: [dart_type_namer.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/graphql/mapping/dart_type_namer.dart#L18-L123), [type_mapper.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/graphql/mapping/type_mapper.dart#L199-L207)
 
 ## Enum Value Naming
 
@@ -160,7 +160,7 @@ Enum values follow a distinct rule from fields and classes because GraphQL enums
 | `IN_PROGRESS` | `inProgress` |
 | `OUT_OF_STOCK` | `outOfStock` |
 
-Sources: [type_mapper.dart](../../.pub-cache/hosted/pub.dev/zuraffa-7.6.1/lib/src/graphql/mapping/type_mapper.dart#L209-L220)
+Sources: [type_mapper.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/graphql/mapping/type_mapper.dart#L209-L220)
 
 ## Document Variable Naming and Collision Detection
 
@@ -202,14 +202,15 @@ sequenceDiagram
     participant TM as TypeMapper
     participant ZT as zorphyType
     participant DN as DartTypeNamer
+    participant NU as NamingUtils
     participant DG as DatasourceGenerator
     Schema->>TM: mapType(Product!) 
     TM-->>ZT: "Product" (bare, non-null)
     ZT-->>DG: "$Product" (zorphy upgrade)
     Schema->>DN: fieldName("id") / mapType(ID!)
     DN-->>DG: "id" / "String"
-    DG->>DN: documentVarName("product") + "Document"
-    DN-->>DG: "productDocument"
+    DG->>NU: documentVarName("product") + "Document"
+    NU-->>DG: "productDocument"
     DG-->>Schema: Future<SignalResult<$Product>> product({required String id})
 ```
 

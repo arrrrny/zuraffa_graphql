@@ -88,7 +88,7 @@ Sources: [lib/src/graphql_generate_command.dart](lib/src/graphql_generate_comman
 
 ## Requirements and Quality Gates
 
-Before you run anything, note the environment contract: the package targets the Dart SDK `^3.11.0`, depends on `zuraffa: ^7.6.1`, and — for local development — expects a sibling checkout of the core `zuraffa` repository at `../zuraffa`. Continuous integration reproduces that sibling layout automatically and then runs a three-step gate: `dart format`, `dart analyze`, and `dart test`. The same gate can be executed locally through `scripts/local_ci.sh`, which parses the workflow file at run time rather than duplicating it.
+Before you run anything, note the environment contract: the package targets the Dart SDK `^3.11.0` and depends on the hosted `zuraffa: ^7.6.1`, which `dart pub get` resolves from pub.dev with no local override. The repository's README also documents a sibling core checkout at `../zuraffa` as the development convention, but the current `pubspec.yaml` carries no `path: ../zuraffa` override — [Enabling the GraphQL Capability and Sibling Core Setup](3-enabling-the-graphql-capability-and-sibling-core-setup) traces that drift precisely and is the authority on whether the sibling layout is actually wired in. Continuous integration runs a three-step gate: `dart format`, `dart analyze`, and `dart test`. The same gate can be executed locally through `scripts/local_ci.sh`, which parses the workflow file at run time rather than duplicating it.
 
 Sources: [pubspec.yaml](pubspec.yaml#L8-L27), [README.md](README.md#L59-L76), [.github/workflows/ci.yml](.github/workflows/ci.yml#L12-L39), [scripts/local_ci.sh](scripts/local_ci.sh#L1-L12)
 

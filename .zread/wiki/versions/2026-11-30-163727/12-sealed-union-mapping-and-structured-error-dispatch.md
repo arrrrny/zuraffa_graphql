@@ -2,7 +2,7 @@ GraphQL `UNION` types are the schema's mechanism for expressing that an operatio
 
 The design rests on a single principle: **the `__typename` discriminator is the single source of truth** for both variant construction and error classification. Every generated artifact — the sealed base's `fromJson` factory and the datasource's dispatch block — reads the same field, so success unwrapping and error routing can never diverge.
 
-Sources: [datasource_generator.dart](lib/src/datasource_generator.dart#L7-L45), [union_generator.dart](zuraffa/lib/src/graphql/codegen/union_generator.dart#L5-L13)
+Sources: [datasource_generator.dart](lib/src/datasource_generator.dart#L7-L45), [union_generator.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/graphql/codegen/union_generator.dart#L5-L13)
 
 ## Two-Layer Architecture
 
@@ -34,12 +34,12 @@ The factory constructor is the heart of the mapping. It reads `json['__typename'
 
 | Generated Element | Purpose | Verified By |
 |---|---|---|
-| `sealed class $$Union` | Exhaustive variant set for `switch` | `code.contains('sealed class \$\$AddItemToOrderResult')` |
+| `sealed class $$Union` | Exhaustive variant set for `switch` | `code.contains('sealed class $$AddItemToOrderResult')` |
 | `factory $$.fromJson` | `__typename` dispatch to variants | `case 'Order':` / `case 'InsufficientStockError':` |
 | Entity imports | Variant reuse, no duplication | `import '../entities/order.dart';` |
 | Missing-typename guard | Fail-closed on malformed payloads | `Missing __typename in union JSON` |
 
-Sources: [union_generator.dart](zuraffa/lib/src/graphql/codegen/union_generator.dart#L21-L135), [track_3_4_golden_test.dart](test/track_3_4_golden_test.dart#L74-L98)
+Sources: [union_generator.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/graphql/codegen/union_generator.dart#L21-L135), [track_3_4_golden_test.dart](test/track_3_4_golden_test.dart#L74-L98)
 
 ## Structured Error Dispatch Configuration
 
@@ -60,7 +60,7 @@ graph LR
 
 The wildcard `*Error` entry is the fallback for any unmapped variant whose name ends in `Error`, defaulting to `unknown` when no wildcard is configured. Crucially, **any variant not ending in `Error` and not explicitly mapped is treated as `success`** — this is what lets a union mix an `Order` success type with `InsufficientStockError`/`OrderModificationError` error types without enumerating the success case. `isError` is simply `getCategory(...) != 'success'`.
 
-Sources: [error_mapping_config.dart](zuraffa/lib/src/graphql/codegen/error_mapping_config.dart#L31-L105), [track_3_4_golden_test.dart](test/track_3_4_golden_test.dart#L217-L230)
+Sources: [error_mapping_config.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/graphql/codegen/error_mapping_config.dart#L31-L105), [track_3_4_golden_test.dart](test/track_3_4_golden_test.dart#L217-L230)
 
 ### Category to AppFailure Projection
 
@@ -73,7 +73,7 @@ Sources: [error_mapping_config.dart](zuraffa/lib/src/graphql/codegen/error_mappi
 | `network` | `NetworkFailure(msg, code: typeName)` | Connectivity classes |
 | `unknown` / any other | `UnknownFailure(msg, code: typeName)` | Fail-safe default |
 
-Sources: [error_mapping_config.dart](zuraffa/lib/src/graphql/codegen/error_mapping_config.dart#L107-L126), [failure.dart](zuraffa/lib/src/core/failure.dart#L36-L51)
+Sources: [error_mapping_config.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/graphql/codegen/error_mapping_config.dart#L107-L126), [failure.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/core/failure.dart#L36-L51)
 
 ## Datasource Integration and the Two Dispatch Modes
 
@@ -91,7 +91,7 @@ In the **error-configured** path, `UnionResultHandler.buildHandler` emits a bloc
 
 In the **non-configured** path, `_buildUnionHandler` skips all error machinery and simply unwraps the sealed union directly — the union's own variants carry the error types as ordinary data, and no `AppFailure` projection occurs. Both paths are locked down by golden tests asserting the presence (or absence) of `_errorConfig`, `_mapError`, and the `SignalResult<$$Union>.success/failure` shapes.
 
-Sources: [datasource_generator.dart](lib/src/datasource_generator.dart#L183-L193), [datasource_generator.dart](lib/src/datasource_generator.dart#L389-L454), [union_result_handler.dart](zuraffa/lib/src/graphql/codegen/union_result_handler.dart#L110-L172), [codegen_types.dart](zuraffa/lib/src/graphql/codegen/codegen_types.dart#L10-L21)
+Sources: [datasource_generator.dart](lib/src/datasource_generator.dart#L183-L193), [datasource_generator.dart](lib/src/datasource_generator.dart#L389-L454), [union_result_handler.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/graphql/codegen/union_result_handler.dart#L110-L172), [codegen_types.dart](https://github.com/arrrrny/zuraffa/blob/v7.6.1/lib/src/graphql/codegen/codegen_types.dart#L10-L21)
 
 ### End-to-End Flow
 

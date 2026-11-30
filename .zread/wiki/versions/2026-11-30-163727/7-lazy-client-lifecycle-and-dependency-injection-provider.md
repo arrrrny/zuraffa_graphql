@@ -57,7 +57,7 @@ Sources: [graphql_client_provider.dart](lib/src/client/graphql_client_provider.d
 
 The identity guarantee that follows from this shape is the property downstream code actually depends on: repeated reads return the *same* instance, not merely an equivalent one. The test suite pins this with `identical(client1, client2)`, which is a stronger assertion than field equality and would fail if the getter rebuilt on every access.
 
-Sources: [graphql_client_test.dart](lib/src/client/graphql_client_test.dart#L58-L67)
+Sources: [graphql_client_test.dart](test/graphql_client_test.dart#L58-L67)
 
 ```mermaid
 sequenceDiagram
@@ -91,11 +91,11 @@ sequenceDiagram
 | `dispose()` | `c` (retained) | `null` | `null` (socket closed) | `Configured`, `isInitialized` still `true` |
 | `initialize(c2)` while `Built` | `c2` | `null` | `null` (old socket closed) | `Configured` under new config |
 
-Sources: [graphql_client_provider.dart](lib/src/client/graphql_client_provider.dart#L24-L60), [graphql_client_test.dart](lib/src/client/graphql_client_test.dart#L69-L83)
+Sources: [graphql_client_provider.dart](lib/src/client/graphql_client_provider.dart#L24-L60), [graphql_client_test.dart](test/graphql_client_test.dart#L69-L83)
 
 The retained `_config` after `dispose()` is the subtle part. `isInitialized` is defined as `_config != null`, so it reports `true` even when no client exists, and the next `client` read silently rebuilds from the retained configuration. This is what makes `dispose()` a *cache eviction* rather than a *shutdown*: the provider forgets the expensive product but remembers the recipe. The rebuild test exercises exactly this by disposing, re-initializing with a different endpoint, and asserting the two clients are not identical.
 
-Sources: [graphql_client_provider.dart](lib/src/client/graphql_client_provider.dart#L31-L32), [graphql_client_test.dart](lib/src/client/graphql_client_test.dart#L69-L83)
+Sources: [graphql_client_provider.dart](lib/src/client/graphql_client_provider.dart#L31-L32), [graphql_client_test.dart](test/graphql_client_test.dart#L69-L83)
 
 ## Ownership of the WebSocketLink
 
@@ -176,7 +176,7 @@ The provider's contract is verified by four focused cases in `graphql_client_tes
 | `lazily builds client on first access` | `Configured` → `Built`, memoized | `identical(client1, client2)` |
 | `dispose rebuilds on next access` | `Built` → `Configured` → `Built` | `identical(...) == false` |
 
-Sources: [graphql_client_test.dart](lib/src/client/graphql_client_test.dart#L40-L84)
+Sources: [graphql_client_test.dart](test/graphql_client_test.dart#L40-L84)
 
 The generated bridge is verified separately at the golden-test level: `track_3_3_golden_test.dart` asserts the emitted code contains `configureGraphqlDi`, `GraphQLClientProvider`, `GraphQLClient`, `ZuraffaContainer.instance`, and the `graphql_plus` import, while `golden_test.dart` asserts the orchestrator writes a `graphql_di.dart` referencing `configureGraphqlDi` and `ZuraffaContainer`. Neither suite instantiates a container, so the provider's runtime semantics and the generator's textual output are validated independently.
 

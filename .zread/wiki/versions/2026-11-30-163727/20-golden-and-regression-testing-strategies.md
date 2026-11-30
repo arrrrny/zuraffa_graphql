@@ -78,7 +78,7 @@ sequenceDiagram
 
 Sources: [query_timeout_regression_test.dart](test/query_timeout_regression_test.dart#L6-L16), [query_timeout_regression_test.dart](test/query_timeout_regression_test.dart#L44-L91)
 
-This test is deliberately behavioral rather than golden: it does not inspect generated text, it drives the real `GraphQLClient` from `graphql_plus` and observes runtime behavior. That is the correct choice for a concurrency bug — the defect was a *timing* interaction, and only a timing-aware test can catch its return. For the full background on why the fork exists and how the timeout is wired, see [Query Timeout Hardening and the graphql_plus Fork](9-query-timeout-hardening-and-the-graphql-plus-fork).
+This test is deliberately behavioral rather than golden: it does not inspect generated text, it drives the real `GraphQLClient` from `graphql_plus` and observes runtime behavior. That is the correct choice for a concurrency bug — the defect was a *timing* interaction, and only a timing-aware test can catch its return. For the full background on why the fork exists and how the timeout is wired, see [Query Timeout Hardening and the graphql_plus Fork](9-query-timeout-hardening-and-the-graphql_plus-fork).
 
 Sources: [query_timeout_regression_test.dart](test/query_timeout_regression_test.dart#L21-L42), [pubspec.yaml](pubspec.yaml#L15-L15)
 
@@ -155,4 +155,4 @@ Sources: [golden_test.dart](test/golden_test.dart#L7-L8), [track_3_4_golden_test
 
 ## Where to Go Next
 
-Having understood how correctness is pinned, continue into the operational layer with [Local CI Execution and SpecKit Agent Workflows](21-local-ci-execution-and-speckit-agent-workflows) to see how `local_ci.sh` and the `speckit-*` skills drive the gate day to day. To understand the incident the regression test guards, read [Query Timeout Hardening and the graphql_plus Fork](9-query-timeout-hardening-and-the-graphql-plus-fork); to see the generation contracts the golden tests protect in full, read [The Full-Stack Slice Generation Pipeline](10-the-full-stack-slice-generation-pipeline) and [Sealed Union Mapping and Structured Error Dispatch](12-sealed-union-mapping-and-structured-error-dispatch).
+Having understood how correctness is pinned, continue into the operational layer with [Local CI Execution and SpecKit Agent Workflows](21-local-ci-execution-and-speckit-agent-workflows) to see how `local_ci.sh` and the `speckit-*` skills drive the gate day to day. To understand the incident the regression test guards, read [Query Timeout Hardening and the graphql_plus Fork](9-query-timeout-hardening-and-the-graphql_plus-fork); to see the generation contracts the golden tests protect in full, read [The Full-Stack Slice Generation Pipeline](10-the-full-stack-slice-generation-pipeline) and [Sealed Union Mapping and Structured Error Dispatch](12-sealed-union-mapping-and-structured-error-dispatch).
