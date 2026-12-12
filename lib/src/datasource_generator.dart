@@ -1,6 +1,5 @@
 import 'package:code_builder/code_builder.dart' as cb;
 import 'package:dart_style/dart_style.dart';
-import 'package:zuraffa/zuraffa.dart';
 
 import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
@@ -77,7 +76,9 @@ class DatasourceGenerator {
         (enableSubscriptions && watches.isNotEmpty);
 
     final library = cb.Library((b) {
-      b.directives.add(cb.Directive.import('package:zuraffa/zuraffa.dart'));
+      b.directives.add(
+        cb.Directive.import('package:zuraffa_core/zuraffa_core.dart'),
+      );
       b.directives.add(
         cb.Directive.import(
           'package:graphql_plus/graphql_plus.dart',
@@ -189,7 +190,7 @@ class DatasourceGenerator {
     return cb.Method((m) {
       m
         ..name = methodName
-        ..returns = cb.refer('Future<SignalResult<$returnType>>')
+        ..returns = cb.refer('Future<Result<$returnType, AppFailure>>')
         ..modifier = cb.MethodModifier.async;
 
       // Parameters
@@ -217,11 +218,9 @@ class DatasourceGenerator {
         bl.statements.add(cb.Code('));'));
         bl.statements.add(cb.Code(''));
         bl.statements.add(cb.Code('if (result.hasException) {'));
+        bl.statements.add(cb.Code('  return Err<$returnType, AppFailure>('));
         bl.statements.add(
-          cb.Code('  return SignalResult<$returnType>.failure('),
-        );
-        bl.statements.add(
-          cb.Code('    NetworkFailure(result.exception.toString()),'),
+          cb.Code('    NetworkFailure(message: result.exception.toString()),'),
         );
         bl.statements.add(cb.Code('  );'));
         bl.statements.add(cb.Code('}'));
@@ -235,11 +234,11 @@ class DatasourceGenerator {
             ),
           );
           bl.statements.add(cb.Code('if (data == null) {'));
+          bl.statements.add(cb.Code('  return Err<$returnType, AppFailure>('));
           bl.statements.add(
-            cb.Code('  return SignalResult<$returnType>.failure('),
-          );
-          bl.statements.add(
-            cb.Code("    const ServerFailure('No data returned'),"),
+            cb.Code(
+              "    const UnexpectedFailure(message: 'No data returned'),",
+            ),
           );
           bl.statements.add(cb.Code('  );'));
           bl.statements.add(cb.Code('}'));
@@ -250,7 +249,7 @@ class DatasourceGenerator {
             ),
           );
           bl.statements.add(
-            cb.Code('return SignalResult<$returnType>.success(entity);'),
+            cb.Code('return Ok<$returnType, AppFailure>(entity);'),
           );
         } else {
           bl.statements.add(
@@ -259,11 +258,11 @@ class DatasourceGenerator {
             ),
           );
           bl.statements.add(cb.Code('if (data == null) {'));
+          bl.statements.add(cb.Code('  return Err<$returnType, AppFailure>('));
           bl.statements.add(
-            cb.Code('  return SignalResult<$returnType>.failure('),
-          );
-          bl.statements.add(
-            cb.Code("    const ServerFailure('No data returned'),"),
+            cb.Code(
+              "    const UnexpectedFailure(message: 'No data returned'),",
+            ),
           );
           bl.statements.add(cb.Code('  );'));
           bl.statements.add(cb.Code('}'));
@@ -274,7 +273,7 @@ class DatasourceGenerator {
             ),
           );
           bl.statements.add(
-            cb.Code('return SignalResult<$returnType>.success(entity);'),
+            cb.Code('return Ok<$returnType, AppFailure>(entity);'),
           );
         }
       });
@@ -290,7 +289,7 @@ class DatasourceGenerator {
     return cb.Method((m) {
       m
         ..name = methodName
-        ..returns = cb.refer('Future<SignalResult<$returnType>>')
+        ..returns = cb.refer('Future<Result<$returnType, AppFailure>>')
         ..modifier = cb.MethodModifier.async;
 
       for (final arg in mutation.args) {
@@ -317,11 +316,9 @@ class DatasourceGenerator {
         bl.statements.add(cb.Code('));'));
         bl.statements.add(cb.Code(''));
         bl.statements.add(cb.Code('if (result.hasException) {'));
+        bl.statements.add(cb.Code('  return Err<$returnType, AppFailure>('));
         bl.statements.add(
-          cb.Code('  return SignalResult<$returnType>.failure('),
-        );
-        bl.statements.add(
-          cb.Code('    NetworkFailure(result.exception.toString()),'),
+          cb.Code('    NetworkFailure(message: result.exception.toString()),'),
         );
         bl.statements.add(cb.Code('  );'));
         bl.statements.add(cb.Code('}'));
@@ -335,11 +332,11 @@ class DatasourceGenerator {
             ),
           );
           bl.statements.add(cb.Code('if (data == null) {'));
+          bl.statements.add(cb.Code('  return Err<$returnType, AppFailure>('));
           bl.statements.add(
-            cb.Code('  return SignalResult<$returnType>.failure('),
-          );
-          bl.statements.add(
-            cb.Code("    const ServerFailure('No data returned'),"),
+            cb.Code(
+              "    const UnexpectedFailure(message: 'No data returned'),",
+            ),
           );
           bl.statements.add(cb.Code('  );'));
           bl.statements.add(cb.Code('}'));
@@ -350,7 +347,7 @@ class DatasourceGenerator {
             ),
           );
           bl.statements.add(
-            cb.Code('return SignalResult<$returnType>.success(entity);'),
+            cb.Code('return Ok<$returnType, AppFailure>(entity);'),
           );
         } else {
           bl.statements.add(
@@ -359,11 +356,11 @@ class DatasourceGenerator {
             ),
           );
           bl.statements.add(cb.Code('if (data == null) {'));
+          bl.statements.add(cb.Code('  return Err<$returnType, AppFailure>('));
           bl.statements.add(
-            cb.Code('  return SignalResult<$returnType>.failure('),
-          );
-          bl.statements.add(
-            cb.Code("    const ServerFailure('No data returned'),"),
+            cb.Code(
+              "    const UnexpectedFailure(message: 'No data returned'),",
+            ),
           );
           bl.statements.add(cb.Code('  );'));
           bl.statements.add(cb.Code('}'));
@@ -374,7 +371,7 @@ class DatasourceGenerator {
             ),
           );
           bl.statements.add(
-            cb.Code('return SignalResult<$returnType>.success(entity);'),
+            cb.Code('return Ok<$returnType, AppFailure>(entity);'),
           );
         }
       });
@@ -411,9 +408,9 @@ class DatasourceGenerator {
         ),
       );
       bl.statements.add(cb.Code('if (data == null) {'));
-      bl.statements.add(cb.Code('  return SignalResult<$signalType>.failure('));
+      bl.statements.add(cb.Code('  return Err<$signalType, AppFailure>('));
       bl.statements.add(
-        cb.Code("    const ServerFailure('No data returned'),"),
+        cb.Code("    const UnexpectedFailure(message: 'No data returned'),"),
       );
       bl.statements.add(cb.Code('  );'));
       bl.statements.add(cb.Code('}'));
@@ -422,10 +419,10 @@ class DatasourceGenerator {
         cb.Code("final typename = data['__typename'] as String?;"),
       );
       bl.statements.add(cb.Code('if (typename == null) {'));
-      bl.statements.add(cb.Code('  return SignalResult<$signalType>.failure('));
+      bl.statements.add(cb.Code('  return Err<$signalType, AppFailure>('));
       bl.statements.add(
         cb.Code(
-          "    const ServerFailure('Missing __typename in union result'),",
+          "    const UnexpectedFailure(message: 'Missing __typename in union result'),",
         ),
       );
       bl.statements.add(cb.Code('  );'));
@@ -434,9 +431,7 @@ class DatasourceGenerator {
       bl.statements.add(
         cb.Code('final entity = ${unionClass.symbol}.fromJson(data);'),
       );
-      bl.statements.add(
-        cb.Code('return SignalResult<$signalType>.success(entity);'),
-      );
+      bl.statements.add(cb.Code('return Ok<$signalType, AppFailure>(entity);'));
       return;
     }
 
@@ -461,7 +456,7 @@ class DatasourceGenerator {
     return cb.Method((m) {
       m
         ..name = methodName
-        ..returns = cb.refer('SignalResult<$returnType>');
+        ..returns = cb.refer('Stream<Result<$returnType, AppFailure>>');
 
       for (final arg in sub.args) {
         m.requiredParameters.add(
@@ -500,7 +495,7 @@ class DatasourceGenerator {
     return cb.Method((m) {
       m
         ..name = methodName
-        ..returns = cb.refer('SignalResult<$returnType>');
+        ..returns = cb.refer('Stream<Result<$returnType, AppFailure>>');
 
       for (final arg in watch.args) {
         m.requiredParameters.add(
@@ -541,7 +536,7 @@ class DatasourceGenerator {
     return cb.Method((m) {
       m
         ..name = methodName
-        ..returns = cb.refer('SignalResult<$returnType>');
+        ..returns = cb.refer('Stream<Result<$returnType, AppFailure>>');
 
       for (final arg in watch.args) {
         m.requiredParameters.add(
@@ -560,9 +555,9 @@ class DatasourceGenerator {
             "print('[graphql] watch${_pascalCase(watch.fieldName)} skipped: subscriptions disabled in .zfa.json');",
           ),
         );
-        bl.statements.add(cb.Code('return SignalResult<$returnType>.failure('));
+        bl.statements.add(cb.Code('return Err<$returnType, AppFailure>('));
         bl.statements.add(
-          cb.Code("  const NetworkFailure('Subscriptions disabled'),"),
+          cb.Code("  const NetworkFailure(message: 'Subscriptions disabled'),"),
         );
         bl.statements.add(cb.Code(');'));
       });

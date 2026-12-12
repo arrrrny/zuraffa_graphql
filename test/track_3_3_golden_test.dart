@@ -1,5 +1,4 @@
 import 'package:test/test.dart';
-import 'package:zuraffa/zuraffa.dart';
 import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
 void main() {
@@ -37,7 +36,7 @@ void main() {
       expect(code.contains('watchProductUpdated'), true);
       expect(code.contains('subscribeTo'), true);
       expect(code.contains('subscription'), true);
-      expect(code.contains('SignalResult'), true);
+      expect(code.contains('Stream<Result<'), true);
       expect(code.contains('GraphQLClient'), true);
       // The generated client import must point at the graphql_plus fork.
       expect(
@@ -78,9 +77,8 @@ void main() {
       final code = gen.generate([DiRegistration(name: 'Product')]);
 
       expect(code.contains('configureGraphqlDi'), true);
-      expect(code.contains('GraphQLClientProvider'), true);
       expect(code.contains('GraphQLClient'), true);
-      expect(code.contains('ZuraffaContainer.instance'), true);
+      expect(code.contains('GraphqlModule'), true);
       // The DI module must import the graphql_plus fork, not stock graphql.
       expect(
         code.contains("import 'package:graphql_plus/graphql_plus.dart'"),

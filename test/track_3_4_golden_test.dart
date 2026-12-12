@@ -1,5 +1,4 @@
 import 'package:test/test.dart';
-import 'package:zuraffa/zuraffa.dart';
 import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
 void main() {
@@ -158,14 +157,8 @@ void main() {
       expect(code.contains("operationName: 'addItemToOrder'"), true);
       expect(code.contains('_errorConfig.isError'), true);
       expect(code.contains('\$\$AddItemToOrderResult.fromJson(data)'), true);
-      expect(
-        code.contains('SignalResult<\$\$AddItemToOrderResult>.failure'),
-        true,
-      );
-      expect(
-        code.contains('SignalResult<\$\$AddItemToOrderResult>.success'),
-        true,
-      );
+      expect(code.contains('Err<\$\$AddItemToOrderResult, AppFailure>'), true);
+      expect(code.contains('Ok<\$\$AddItemToOrderResult, AppFailure>'), true);
 
       // Error mapping helper + baked config
       expect(code.contains('_mapError'), true);
@@ -177,7 +170,7 @@ void main() {
       // Success path unwraps to the sealed union
       expect(
         code.contains(
-          'return SignalResult<\$\$AddItemToOrderResult>.success(entity)',
+          'return Ok<\$\$AddItemToOrderResult, AppFailure>(entity)',
         ),
         true,
       );
@@ -209,7 +202,7 @@ void main() {
       expect(code.contains('_mapError'), false);
       expect(code.contains('\$\$AddItemToOrderResult.fromJson(data)'), true);
       expect(
-        code.contains('SignalResult<\$\$AddItemToOrderResult>.success(entity)'),
+        code.contains('Ok<\$\$AddItemToOrderResult, AppFailure>(entity)'),
         true,
       );
     });

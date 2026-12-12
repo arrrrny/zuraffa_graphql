@@ -1,3 +1,14 @@
+## 8.0.0-dev.33 - 2026-12-12
+
+Zuraffa v8 migration (issue #7): the package now builds on the `zuraffa_core: ^8.0.0-dev.33` kernel with zero `package:zuraffa` and zero `get_it`/`provider`.
+
+- **Kernel dependency** -- `zuraffa: ^7.6.1` replaced by `zuraffa_core: ^8.0.0-dev.33`; the local `dependency_overrides` block is gone.
+- **GraphQL surface ownership** -- the schema model, SDL/introspection readers and code generators that used to be reached through `package:zuraffa` are now owned here under `lib/src/graphql/` and exported from the package barrel.
+- **`GraphqlModule`** -- the v8 capability module with the three-phase lifecycle (`registerDescriptors`, `configure`, `start`/`stop`), constructor-injected collaborators and an idempotent `stop`. The dependency floor is `^8.0.0-dev.34`: the issue names dev.33, but `ZfaModule` and `NetworkFailure(reason:, vendorCode:)` first shipped in dev.34 (published 2026-12-12).
+- **Capability port** -- `GraphqlPort` / `GraphqlClientAdapter`: every method takes a trailing `ZfaContext` and answers `Future<Result<T, AppFailure>>` (streams emit the unwrapped failure on `onError`), mapping transport errors to `NetworkFailure`/`TimeoutFailure` and never to v7 vocabulary.
+- **Generated code** -- datasources emit `Future<Result<T, AppFailure>>` / `Stream<Result<T, AppFailure>>` with `Ok`/`Err` and v8 failures; `configureGraphqlDi` wires every datasource and repository by constructor injection into `GraphqlModule` instead of registering them in `ZuraffaContainer`.
+- **Signals removed** -- `SignalResult`/`StreamToSignalResultAdapter` replaced by the kernel `Result`; `SubscriptionStream.toResilientResultStream()` keeps the reconnect behavior.
+
 ## 7.6.1 - 2026-11-20
 
 7.6.1: pub.dev score improvements across the fleet — added a pana-recognized example/README.md to 12 packages (zuraffa_observability, session, storage, graphql, minio, tui, ffi, vendure, flutter, inappwebview, ocr, purchase); cleared all analyzer infos in zuraffa and zuraffa_flutter (deprecated flutter/material.dart -> material_ui, withOpacity -> withValues) for 50/50 static analysis.

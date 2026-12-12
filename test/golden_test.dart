@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'package:test/test.dart';
-import 'package:zuraffa/zuraffa.dart';
 import 'package:path/path.dart' as p;
 import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
@@ -127,7 +126,7 @@ void main() {
       expect(diFile.existsSync(), true);
       final diContent = diFile.readAsStringSync();
       expect(diContent.contains('configureGraphqlDi'), true);
-      expect(diContent.contains('ZuraffaContainer'), true);
+      expect(diContent.contains('GraphqlModule'), true);
     });
 
     test('golden: entity has correct nullability', () {

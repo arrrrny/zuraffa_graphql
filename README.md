@@ -40,7 +40,7 @@ for the full migration map.
 dart pub add zuraffa_graphql
 ```
 
-Requires `zuraffa: ^7.6.1`.
+Requires `zuraffa_core: ^8.0.0-dev.33`.
 
 ## Usage
 
@@ -60,24 +60,22 @@ import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
 This repository is a standalone split from the core `zuraffa` monorepo
 (issue [#1690](https://github.com/arrrrny/zuraffa/issues/1690) §4) with full
-git history preserved. Its `pubspec.yaml` declares a hosted
-`zuraffa: ^7.6.1` constraint plus a `dependency_overrides` entry resolving
-`zuraffa` to the local core checkout — so a sibling checkout of
-[arrrrny/zuraffa](https://github.com/arrrrny/zuraffa) at `../zuraffa` is
-required for `dart pub get`, `dart analyze`, and `dart test`:
+git history preserved. Its `pubspec.yaml` depends on the published
+`zuraffa_core: ^8.0.0-dev.33` kernel and carries no local
+`dependency_overrides`, so `dart pub get`, `dart analyze`, and `dart test`
+run against pub.dev with no sibling checkout:
 
-```text
-~/Developer/
-├── zuraffa/           # core checkout (any branch)
-└── zuraffa_graphql/   # this repository
+```bash
+dart pub get
+dart analyze
+dart test -j 2
 ```
 
-CI provides that sibling checkout automatically. See
-[PUBLISH.md](PUBLISH.md) before releasing.
+See [PUBLISH.md](PUBLISH.md) before releasing.
 
 ## Links
 
 - [Repository](https://github.com/arrrrny/zuraffa_graphql)
 - [Issue tracker](https://github.com/arrrrny/zuraffa_graphql/issues)
 - [Zuraffa core](https://github.com/arrrrny/zuraffa) ·
-  [zuraffa on pub.dev](https://pub.dev/packages/zuraffa)
+  [zuraffa_core on pub.dev](https://pub.dev/packages/zuraffa_core)

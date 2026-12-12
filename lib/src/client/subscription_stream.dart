@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'package:graphql_plus/graphql_plus.dart';
-import 'package:zuraffa/zuraffa.dart';
 
-/// Converts a GraphQL subscription [Stream] into a [SignalResult]-compatible
-/// stream for use with [StreamToSignalResultAdapter].
+import 'package:graphql_plus/graphql_plus.dart';
+import 'package:zuraffa_core/zuraffa_core.dart';
+
+/// Converts a GraphQL subscription [Stream] into a stream of [Result] values.
 ///
 /// ```dart
 /// final stream = SubscriptionStream<Product>(
@@ -12,7 +12,14 @@ import 'package:zuraffa/zuraffa.dart';
 ///   parser: (data) => $Product.fromJson(data['productUpdated']),
 /// );
 ///
-/// final sr = StreamToSignalResultAdapter<Product>.adapt(stream.toResultStream());
+/// stream.toResultStream().listen((result) {
+///   switch (result) {
+///     case Ok(value: final product):
+///       // ...
+///     case Err(failure: final failure):
+///       // ...
+///   }
+/// });
 /// ```
 class SubscriptionStream<T> {
   SubscriptionStream({
@@ -38,33 +45,33 @@ class SubscriptionStream<T> {
   Stream<Result<T, AppFailure>> toResultStream() {
     return rawStream.map((result) {
       if (result.hasException) {
-        return Failure<T, AppFailure>(
-          NetworkFailure(result.exception.toString()),
+        return Err<T, AppFailure>(
+          NetworkFailure(message: result.exception.toString()),
         );
       }
       final data = result.data;
       if (data == null) {
-        return Failure<T, AppFailure>(
-          const ServerFailure('No data in subscription'),
+        return Err<T, AppFailure>(
+          const UnexpectedFailure(message: 'No data in subscription'),
         );
       }
       try {
-        return Success<T, AppFailure>(parser(data));
+        return Ok<T, AppFailure>(parser(data));
       } catch (e) {
-        return Failure<T, AppFailure>(UnknownFailure('Parse error: $e'));
+        return Err<T, AppFailure>(
+          UnexpectedFailure(message: 'Parse error: $e'),
+        );
       }
     });
   }
 
-  /// A [SignalResult] that updates on each subscription event.
+  /// A [Result] stream that updates on each subscription event.
   ///
-  /// The returned signal is resilient to transient errors: if the subscription
-  /// stream emits an error, it will automatically retry by recreating the
-  /// subscription, preserving the signal for long-lived watchXxx() usage.
-  SignalResult<T> toSignalResult() {
-    // Wrap the subscription stream with retry logic to handle transient errors.
-    final resilientStream = _createResilientStream();
-    return StreamToSignalResultAdapter.adapt(resilientStream);
+  /// The returned stream is resilient to transient errors: if the subscription
+  /// stream emits an error or completes, it is recreated, preserving the
+  /// stream for long-lived watchXxx() usage.
+  Stream<Result<T, AppFailure>> toResilientResultStream() {
+    return _createResilientStream();
   }
 
   /// Create a stream that automatically retries subscription on errors.
@@ -83,7 +90,7 @@ class SubscriptionStream<T> {
         onError: (Object e, StackTrace st) {
           // Emit the error as a failure result, then retry the subscription.
           if (!controller.isClosed) {
-            controller.add(Failure<T, AppFailure>(AppFailure.from(e, st)));
+            controller.add(Err<T, AppFailure>(AppFailure.from(e, st)));
             // Recreate the subscription after a brief delay to avoid tight loops.
             Future.delayed(const Duration(milliseconds: 100), () {
               if (!controller.isClosed) {
@@ -121,10 +128,10 @@ class SubscriptionStream<T> {
   }
 }
 
-/// Extension for easy subscription-to-SignalResult conversion.
+/// Extension for easy subscription-to-[Result] conversion.
 extension GraphQLClientSubscription on GraphQLClient {
-  /// Subscribe to a document and return a [SignalResult].
-  SignalResult<T> subscribeTo<T>({
+  /// Subscribe to a document and return a [Result] stream.
+  Stream<Result<T, AppFailure>> subscribeTo<T>({
     required String document,
     required T Function(Map<String, dynamic> data) parser,
     Map<String, dynamic> variables = const {},
@@ -134,6 +141,6 @@ extension GraphQLClientSubscription on GraphQLClient {
       document: document,
       parser: parser,
       variables: variables,
-    ).toSignalResult();
+    ).toResilientResultStream();
   }
 }

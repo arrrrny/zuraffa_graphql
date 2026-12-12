@@ -3,7 +3,7 @@ import 'dart:io' show File, exitCode, stderr, stdout;
 import 'package:args/args.dart';
 import 'package:args/command_runner.dart';
 
-import 'package:zuraffa/zuraffa.dart';
+import 'graphql/graphql.dart';
 import 'slice_orchestrator.dart';
 
 /// CLI command: `zfa graphql` group.
