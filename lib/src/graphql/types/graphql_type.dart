@@ -1,4 +1,3 @@
-
 /// Base class for all GraphQL types in the schema.
 abstract class GraphQLType {
   const GraphQLType({required this.name, required this.kind});
