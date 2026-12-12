@@ -67,10 +67,12 @@ class UnionGenerator {
                   bl.statements.add(cb.Code('switch (typename) {'));
                   for (final typeName in unionType.possibleTypes) {
                     final entityName = '\$$typeName';
+                    final possibleType = schema.getType(typeName);
+                    final returned = possibleType is GraphQLObjectType
+                        ? '${entityName}Variant($entityName.fromJson(json))'
+                        : '$entityName.fromJson(json)';
                     bl.statements.add(
-                      cb.Code(
-                        "  case '$typeName': return $entityName.fromJson(json);",
-                      ),
+                      cb.Code("  case '$typeName': return $returned;"),
                     );
                   }
                   bl.statements.add(
@@ -92,9 +94,38 @@ class UnionGenerator {
       for (final typeName in unionType.possibleTypes) {
         final possibleType = schema.getType(typeName);
         if (possibleType is GraphQLObjectType) {
-          // Entity already exists; add import and skip duplicate class
+          // The entity is generated in its own file and cannot extend the
+          // sealed base (sealed subclasses must live in the same library), so
+          // wrap it in a variant that does.
           final snakeName = _snakeCase(typeName);
           entityImports.add('../entities/$snakeName.dart');
+          b.body.add(
+            cb.Class((c) {
+              c
+                ..name = '\$${typeName}Variant'
+                ..extend = cb.refer(baseName)
+                ..fields.add(
+                  cb.Field((f) {
+                    f
+                      ..name = 'value'
+                      ..modifier = cb.FieldModifier.final$
+                      ..type = cb.refer('\$$typeName');
+                  }),
+                )
+                ..constructors.add(
+                  cb.Constructor((ctor) {
+                    ctor
+                      ..requiredParameters.add(
+                        cb.Parameter((p) {
+                          p
+                            ..name = 'value'
+                            ..toThis = true;
+                        }),
+                      );
+                  }),
+                );
+            }),
+          );
         } else {
           // Not an object type; generate inline (shouldn't happen in practice)
           final subclassName = '\$$typeName';

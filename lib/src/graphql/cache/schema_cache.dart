@@ -175,9 +175,11 @@ class SchemaCache {
     }
 
     final data = _extractData(envelope);
-    final sdlFile = File(
-      file.path.replaceAll('.schema.json', '.schema.graphql'),
-    );
+    // Derive the SDL sibling from the canonical per-name path: rotating a
+    // previous version renames the JSON (`*.schema.prev.json`), and a
+    // string replace would resolve to that JSON file itself.
+    final dirSdl = File(_dirSdlFor(name));
+    final sdlFile = await dirSdl.exists() ? dirSdl : File(_flatSdlFor(name));
     return CachedSchema(
       name: name,
       data: data,

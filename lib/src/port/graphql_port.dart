@@ -97,7 +97,15 @@ final class GraphqlClientAdapter implements GraphqlPort {
           SubscriptionOptions(document: gql(document), variables: variables),
         )
         .map((result) => _parse(result, parse))
-        .handleError((Object error) => AppFailure.from(error));
+        .transform(
+          StreamTransformer<
+            Result<T, AppFailure>,
+            Result<T, AppFailure>
+          >.fromHandlers(
+            handleError: (error, stackTrace, sink) =>
+                sink.addError(AppFailure.from(error, stackTrace)),
+          ),
+        );
   }
 
   Future<Result<T, AppFailure>> _run<T>(

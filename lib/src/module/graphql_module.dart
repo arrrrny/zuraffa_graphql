@@ -63,6 +63,9 @@ class GraphqlModule implements ZfaModule {
       final built = const GraphQLClientFactory().build(config);
       _client = built.client;
       _wsLink = built.wsLink;
+      // A rebuild after `stop()` revives the module: the next `stop()` must
+      // dispose the new link instead of returning early on a stale flag.
+      _stopped = false;
     }
     return _client!;
   }
@@ -92,8 +95,9 @@ class GraphqlModule implements ZfaModule {
   Future<void> stop() async {
     if (_stopped) return;
     _stopped = true;
-    _wsLink?.dispose();
+    final wsLink = _wsLink;
     _wsLink = null;
     _client = null;
+    await wsLink?.dispose();
   }
 }

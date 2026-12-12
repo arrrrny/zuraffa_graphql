@@ -143,6 +143,12 @@ void main() {
                 name: 'description',
                 type: GraphQLScalarType(name: 'String'),
               ),
+              GraphQLField(
+                name: 'tags',
+                type: GraphQLListType(
+                  ofType: GraphQLScalarType(name: 'String'),
+                ),
+              ),
             ],
           ),
           'ID': GraphQLScalarType(name: 'ID'),
@@ -161,6 +167,9 @@ void main() {
       ).readAsStringSync();
       expect(content.contains('final String id'), true); // non-null
       expect(content.contains('final String? description'), true); // nullable
+      // A bare list is nullable in GraphQL: the field must match the
+      // `?.`-guarded fromJson expression or the class does not compile.
+      expect(content.contains('final List<String?>? tags'), true);
     });
   });
 }

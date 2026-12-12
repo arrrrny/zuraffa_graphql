@@ -40,8 +40,15 @@ class EntityGenerator {
         if (field.isDeprecated) continue;
 
         final fieldName = TypeMapper.fieldName(field.name);
-        final dartType = zorphyType(typeMapper, field.type);
         final isNullable = !field.type.isNonNull;
+        // A bare GraphQL list is nullable (`[String]`), but `mapType` maps it
+        // to a non-nullable `List<T>`; the field must match the `?.` guarded
+        // `fromJson` expression or the class does not compile.
+        final mappedType = zorphyType(typeMapper, field.type);
+        final dartType =
+            isNullable && isListType(field.type) && !mappedType.endsWith('?')
+            ? '$mappedType?'
+            : mappedType;
 
         // Field declaration
         fields.add(

@@ -94,6 +94,17 @@ void main() {
       expect(code.contains("case 'OrderModificationError':"), true);
       expect(code.contains("case 'InsufficientStockError':"), true);
       expect(code.contains("case 'InsufficientStockError':"), true);
+
+      // The entity cannot extend the sealed base (subclasses must share its
+      // library), so each object variant is wrapped in a subclass.
+      expect(
+        code.contains(r'class $OrderVariant extends $$AddItemToOrderResult'),
+        true,
+      );
+      expect(
+        code.contains(r'return $OrderVariant($Order.fromJson(json));'),
+        true,
+      );
     });
 
     test('golden: datasource with union mutation maps errors to AppFailure', () {
