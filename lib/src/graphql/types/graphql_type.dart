@@ -1,7 +1,5 @@
-import 'package:meta/meta.dart';
 
 /// Base class for all GraphQL types in the schema.
-@immutable
 abstract class GraphQLType {
   const GraphQLType({required this.name, required this.kind});
 
@@ -172,7 +170,6 @@ class GraphQLNonNullType extends GraphQLType {
 }
 
 /// Field on an object/interface type.
-@immutable
 class GraphQLField {
   const GraphQLField({
     required this.name,
@@ -190,7 +187,6 @@ class GraphQLField {
 }
 
 /// Input field (for input objects and field arguments).
-@immutable
 class GraphQLInputField {
   const GraphQLInputField({
     required this.name,
