@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'package:test/test.dart';
-import 'package:zuraffa/zuraffa.dart';
 import 'package:path/path.dart' as p;
 import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
@@ -127,7 +126,7 @@ void main() {
       expect(diFile.existsSync(), true);
       final diContent = diFile.readAsStringSync();
       expect(diContent.contains('configureGraphqlDi'), true);
-      expect(diContent.contains('ZuraffaContainer'), true);
+      expect(diContent.contains('GraphqlModule'), true);
     });
 
     test('golden: entity has correct nullability', () {
@@ -143,6 +142,12 @@ void main() {
               GraphQLField(
                 name: 'description',
                 type: GraphQLScalarType(name: 'String'),
+              ),
+              GraphQLField(
+                name: 'tags',
+                type: GraphQLListType(
+                  ofType: GraphQLScalarType(name: 'String'),
+                ),
               ),
             ],
           ),
@@ -162,6 +167,9 @@ void main() {
       ).readAsStringSync();
       expect(content.contains('final String id'), true); // non-null
       expect(content.contains('final String? description'), true); // nullable
+      // A bare list is nullable in GraphQL: the field must match the
+      // `?.`-guarded fromJson expression or the class does not compile.
+      expect(content.contains('final List<String?>? tags'), true);
     });
   });
 }

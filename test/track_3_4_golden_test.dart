@@ -1,5 +1,4 @@
 import 'package:test/test.dart';
-import 'package:zuraffa/zuraffa.dart';
 import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
 void main() {
@@ -95,6 +94,17 @@ void main() {
       expect(code.contains("case 'OrderModificationError':"), true);
       expect(code.contains("case 'InsufficientStockError':"), true);
       expect(code.contains("case 'InsufficientStockError':"), true);
+
+      // The entity cannot extend the sealed base (subclasses must share its
+      // library), so each object variant is wrapped in a subclass.
+      expect(
+        code.contains(r'class $OrderVariant extends $$AddItemToOrderResult'),
+        true,
+      );
+      expect(
+        code.contains(r'return $OrderVariant($Order.fromJson(json));'),
+        true,
+      );
     });
 
     test('golden: datasource with union mutation maps errors to AppFailure', () {
@@ -158,14 +168,8 @@ void main() {
       expect(code.contains("operationName: 'addItemToOrder'"), true);
       expect(code.contains('_errorConfig.isError'), true);
       expect(code.contains('\$\$AddItemToOrderResult.fromJson(data)'), true);
-      expect(
-        code.contains('SignalResult<\$\$AddItemToOrderResult>.failure'),
-        true,
-      );
-      expect(
-        code.contains('SignalResult<\$\$AddItemToOrderResult>.success'),
-        true,
-      );
+      expect(code.contains('Err<\$\$AddItemToOrderResult, AppFailure>'), true);
+      expect(code.contains('Ok<\$\$AddItemToOrderResult, AppFailure>'), true);
 
       // Error mapping helper + baked config
       expect(code.contains('_mapError'), true);
@@ -177,7 +181,7 @@ void main() {
       // Success path unwraps to the sealed union
       expect(
         code.contains(
-          'return SignalResult<\$\$AddItemToOrderResult>.success(entity)',
+          'return Ok<\$\$AddItemToOrderResult, AppFailure>(entity)',
         ),
         true,
       );
@@ -209,7 +213,7 @@ void main() {
       expect(code.contains('_mapError'), false);
       expect(code.contains('\$\$AddItemToOrderResult.fromJson(data)'), true);
       expect(
-        code.contains('SignalResult<\$\$AddItemToOrderResult>.success(entity)'),
+        code.contains('Ok<\$\$AddItemToOrderResult, AppFailure>(entity)'),
         true,
       );
     });

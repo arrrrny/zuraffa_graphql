@@ -1,7 +1,11 @@
 import 'package:code_builder/code_builder.dart' as cb;
 import 'package:dart_style/dart_style.dart';
 
-/// Generates DI registration code for datasources and repositories.
+/// Generates the explicit composition wiring for the GraphQL stack.
+///
+/// v8 has no service locator in a capability package: the generated
+/// `configureGraphqlDi` constructs every datasource and repository by hand and
+/// hands them to a [GraphqlModule], which owns their lifecycle.
 ///
 /// ```dart
 /// final gen = DiGenerator();
@@ -16,7 +20,9 @@ class DiGenerator {
 
   String generate(List<DiRegistration> registrations) {
     final library = cb.Library((b) {
-      b.directives.add(cb.Directive.import('package:zuraffa/zuraffa.dart'));
+      b.directives.add(
+        cb.Directive.import('package:zuraffa_graphql/zuraffa_graphql.dart'),
+      );
       b.directives.add(
         cb.Directive.import('package:graphql_plus/graphql_plus.dart'),
       );
@@ -36,80 +42,44 @@ class DiGenerator {
         cb.Method((m) {
           m
             ..name = 'configureGraphqlDi'
-            ..returns = cb.refer('void')
+            ..returns = cb.refer('GraphqlModule')
+            ..requiredParameters.add(
+              cb.Parameter((p) {
+                p
+                  ..name = 'client'
+                  ..type = cb.refer('GraphQLClient');
+              }),
+            )
             ..body = cb.Block((bl) {
-              // Register GraphQLClientProvider (lazily built client).
-              bl.addExpression(
-                cb
-                    .refer('ZuraffaContainer.instance')
-                    .property('registerSingleton')
-                    .call(
-                      [
-                        cb.Method(
-                          (mm) => mm
-                            ..body = cb
-                                .refer('GraphQLClientProvider.instance')
-                                .property('client')
-                                .code,
-                        ).closure,
-                      ],
-                      {},
-                      [cb.refer('GraphQLClient')],
-                    ),
-              );
-
+              final services = <String>[];
               for (final reg in registrations) {
                 final datasourceType = '\$${reg.name}Datasource';
                 final repoInterface = '${reg.name}Repository';
                 final repoImpl = '${reg.name}RepositoryImpl';
-                final registerMethod = reg.scope == DiScope.transient
-                    ? 'registerTransient'
-                    : 'registerSingleton';
+                final datasourceVar = '${_lowerCamel(reg.name)}Datasource';
+                final repositoryVar = '${_lowerCamel(reg.name)}Repository';
 
-                // Register datasource
-                bl.addExpression(
-                  cb
-                      .refer('ZuraffaContainer.instance')
-                      .property(registerMethod)
-                      .call(
-                        [
-                          cb.Method(
-                            (mm) => mm
-                              ..body = cb.refer(datasourceType).call([
-                                cb
-                                    .refer('ZuraffaContainer.instance')
-                                    .property('resolve')
-                                    .call([], {}, [cb.refer('GraphQLClient')]),
-                              ]).code,
-                          ).closure,
-                        ],
-                        {},
-                        [cb.refer(datasourceType)],
-                      ),
+                // Explicit constructor injection: the datasource receives the
+                // client, the repository receives the datasource. No container.
+                bl.statements.add(
+                  cb.Code('final $datasourceVar = $datasourceType(client);'),
                 );
+                bl.statements.add(
+                  cb.Code('final $repositoryVar = $repoImpl($datasourceVar);'),
+                );
+                services
+                  ..add(datasourceVar)
+                  ..add(repositoryVar);
 
-                // Register repository
-                bl.addExpression(
-                  cb
-                      .refer('ZuraffaContainer.instance')
-                      .property(registerMethod)
-                      .call(
-                        [
-                          cb.Method(
-                            (mm) => mm
-                              ..body = cb.refer(repoImpl).call([
-                                cb
-                                    .refer('ZuraffaContainer.instance')
-                                    .property('resolve')
-                                    .call([], {}, [cb.refer(datasourceType)]),
-                              ]).code,
-                          ).closure,
-                        ],
-                        {},
-                        [cb.refer(repoInterface)],
-                      ),
-                );
+                // Keep the interface name in the emitted comment so the
+                // wiring stays traceable to the registration it replaces.
+                bl.statements.add(cb.Code('// $repoInterface'));
               }
+              bl.statements.add(
+                cb.Code(
+                  'return GraphqlModule(client: client, services: [${services.join(', ')}]);',
+                ),
+              );
             });
         }),
       );
@@ -125,6 +95,9 @@ class DiGenerator {
     }
     return formatted;
   }
+
+  String _lowerCamel(String name) =>
+      name.isEmpty ? name : name[0].toLowerCase() + name.substring(1);
 
   String _snakeCase(String name) {
     // Handle acronyms and consecutive uppercase letters properly:
@@ -150,4 +123,7 @@ class DiRegistration {
 }
 
 /// Lifecycle scope for a generated registration.
+///
+/// With explicit constructor injection the scope is the caller's concern; the
+/// generated wiring constructs one instance per `configureGraphqlDi` call.
 enum DiScope { singleton, transient }

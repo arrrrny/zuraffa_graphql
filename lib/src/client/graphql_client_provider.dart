@@ -4,11 +4,9 @@ import 'graphql_client_factory.dart';
 
 /// Singleton provider for the configured [GraphQLClient].
 ///
-/// Registered in DI via `configureGraphqlDi()`:
+/// Handed to the v8 composition explicitly, never through a container:
 /// ```dart
-/// ZuraffaContainer.instance.registerSingleton<GraphQLClient>(
-///   () => GraphQLClientProvider.instance.client,
-/// );
+/// final module = GraphqlModule(client: GraphQLClientProvider.instance.client);
 /// ```
 ///
 /// The provider lazily initializes the client on first access.

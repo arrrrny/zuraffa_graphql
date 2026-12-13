@@ -1,5 +1,5 @@
 import 'package:gql/ast.dart' as ast;
-import 'package:zuraffa/zuraffa.dart';
+import '../graphql/graphql.dart';
 
 /// Validates a GraphQL document AST against the cached schema.
 ///
