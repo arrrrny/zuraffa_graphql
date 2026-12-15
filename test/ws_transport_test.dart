@@ -683,6 +683,55 @@ void main() {
   });
 
   group('WsGraphqlTransport reconnect', () {
+    test('the reconnect defaults are stable', () async {
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => FakeGraphqlSocket(),
+      );
+      expect(transport.reconnectBackoff, const Duration(milliseconds: 200));
+      expect(transport.maxReconnectAttempts, 5);
+      expect(transport.ackTimeout, const Duration(seconds: 10));
+      await transport.close();
+    });
+
+    test(
+      'a reconnect whose subscription vanished does not reconnect',
+      () async {
+        final sockets = <FakeGraphqlSocket>[];
+        var connects = 0;
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) {
+            connects++;
+            final socket = FakeGraphqlSocket();
+            sockets.add(socket);
+            return socket;
+          },
+          reconnectBackoff: const Duration(milliseconds: 50),
+        );
+        final subscription = transport
+            .subscribe(
+              const GraphqlRequest(
+                document: 'subscription { tick }',
+                kind: GraphqlOperationKind.subscription,
+              ),
+              context: ZfaContext.root(),
+            )
+            .listen((_) {});
+        await settle();
+        sockets[0].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await settle();
+        await sockets[0].finish();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await subscription.cancel();
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(connects, 1);
+        await transport.close();
+      },
+    );
+
     test('reconnects and re-subscribes an active subscription', () async {
       final sockets = <FakeGraphqlSocket>[];
       final clock = ZfaVirtualClock(1);
@@ -875,6 +924,7 @@ void main() {
       () async {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         addTearDown(() => server.close(force: true));
+        final requestedProtocols = <String?>[];
         final sockets = <WebSocket>[];
         addTearDown(() async {
           for (final socket in sockets) {
@@ -882,6 +932,9 @@ void main() {
           }
         });
         server.listen((request) async {
+          requestedProtocols.add(
+            request.headers.value('sec-websocket-protocol'),
+          );
           final socket = await WebSocketTransformer.upgrade(request);
           sockets.add(socket);
           socket.listen((raw) {
@@ -918,9 +971,75 @@ void main() {
           context: ZfaContext.root(),
         );
         expect(result.valueOrNull!.data, <String, Object?>{'x': 1});
+        expect(requestedProtocols.single, 'graphql-transport-ws');
         await transport.close();
       },
     );
+
+    test('a second call waits for the in-flight handshake', () async {
+      final socket = FakeGraphqlSocket();
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => socket,
+      );
+      final context = ZfaContext.root();
+      final first = transport.send(
+        const GraphqlRequest(document: 'query { a }'),
+        context: context,
+      );
+      final second = transport.send(
+        const GraphqlRequest(document: 'query { b }'),
+        context: context,
+      );
+      await settle();
+      expect(socket.ofType('connection_init'), hasLength(1));
+      expect(socket.ofType('subscribe'), isEmpty);
+      socket.emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+      await settle();
+      final ids = socket
+          .ofType('subscribe')
+          .map((message) => message['id'])
+          .toList();
+      expect(ids, hasLength(2));
+      for (final id in ids) {
+        socket.emit(
+          jsonEncode(<String, Object?>{
+            'id': id,
+            'type': 'next',
+            'payload': <String, Object?>{'data': <String, Object?>{}},
+          }),
+        );
+      }
+      expect((await first).isOk, isTrue);
+      expect((await second).isOk, isTrue);
+      await transport.close();
+    });
+
+    test('a pong before the ack does not complete the handshake', () async {
+      final socket = FakeGraphqlSocket();
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => socket,
+      );
+      final future = transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      await settle();
+      socket.emit(jsonEncode(<String, Object?>{'type': 'pong'}));
+      await settle();
+      socket.emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+      await settle();
+      socket.emit(
+        jsonEncode(<String, Object?>{
+          'id': socket.ofType('subscribe').single['id'],
+          'type': 'next',
+          'payload': <String, Object?>{'data': <String, Object?>{}},
+        }),
+      );
+      expect((await future).isOk, isTrue);
+      await transport.close();
+    });
 
     test('reuses one connection across calls', () async {
       final socket = FakeGraphqlSocket();

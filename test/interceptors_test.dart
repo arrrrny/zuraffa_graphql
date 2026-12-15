@@ -254,10 +254,27 @@ void main() {
       expect(clock.elapsed, const Duration(milliseconds: 50));
     });
 
+    test('the retry defaults are stable', () {
+      final interceptor = IdempotentRetryInterceptor();
+      expect(interceptor.maxAttempts, 3);
+      expect(interceptor.backoff, const Duration(milliseconds: 200));
+      expect(interceptor.clock, isNull);
+      expect(interceptor.retryOn, isNull);
+    });
+
     test('rejects a non-positive attempt budget', () {
       expect(
         () => IdempotentRetryInterceptor(maxAttempts: 0),
-        throwsArgumentError,
+        throwsA(
+          isA<ArgumentError>()
+              .having((error) => error.name, 'name', 'maxAttempts')
+              .having((error) => error.invalidValue, 'invalidValue', 0)
+              .having(
+                (error) => error.message,
+                'message',
+                contains('at least one attempt'),
+              ),
+        ),
       );
     });
 

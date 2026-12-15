@@ -102,6 +102,10 @@ void main() {
         const GraphqlSourceLocation(line: 1, column: 2).toJson(),
         <String, Object?>{'line': 1, 'column': 2},
       );
+      expect(
+        const GraphqlSourceLocation(line: 1, column: 2).hashCode,
+        Object.hash(1, 2),
+      );
     });
   });
 

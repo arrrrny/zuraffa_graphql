@@ -310,6 +310,26 @@ void main() {
     });
   });
 
+  group('HttpGraphqlTransport status boundaries', () {
+    test('every non-2xx status is a typed failure', () async {
+      for (final status in <int>[199, 300, 500]) {
+        final transport = HttpGraphqlTransport(
+          endpoint: _endpoint,
+          client: _FakeHttpClient(
+            (request) async =>
+                _jsonResponse(<String, Object?>{}, status: status),
+          ),
+        );
+        final result = await transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(),
+        );
+        expect(result.errorOrNull, isA<NetworkFailure>(), reason: '$status');
+        await transport.close();
+      }
+    });
+  });
+
   group('HttpGraphqlTransport APQ', () {
     test('sends the hash first, then the document on not-found', () async {
       final bodies = <Map<String, Object?>>[];
