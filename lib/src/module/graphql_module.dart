@@ -1,36 +1,38 @@
-import 'package:graphql_plus/graphql_plus.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 
-import '../client/graphql_client_factory.dart';
+import '../port/graphql_client.dart';
+import '../port/graphql_port.dart';
+import '../transport/graphql_transport.dart';
+import '../wire/graphql_request.dart';
+import '../wire/graphql_response.dart';
 
 /// The GraphQL capability module for Zuraffa v8.
 ///
 /// A module is a composition unit with an ordered lifecycle, never a service
-/// locator: it exposes no `get<T>()` / `register<T>(Object)`, keys nothing by
-/// [Type], and every collaborator is constructor-injected. The lifecycle is
-/// the three-phase [ZfaModule] contract (zuraffa_core#291):
+/// locator: every collaborator is constructor-injected and the lifecycle is
+/// the three-phase [ZfaModule] contract. This module registers no Zorphy
+/// entities and contributes nothing to the bootstrap builder - it owns one
+/// resource, the transport, and releases it exactly once in [stop].
 ///
-/// 1. [registerDescriptors] — synchronous, before store construction.
-/// 2. [configure] — synchronous, still pre-storage.
-/// 3. [start] / [stop] — async, around the runtime's own recovery.
-class GraphqlModule implements ZfaModule {
+/// Leak-freedom is the contract: [stop] closes the transport (and through it,
+/// any `http.Client` the transport created), is idempotent, never throws, and
+/// tolerates a partial [start]. A transport the caller shares with other
+/// consumers is left open by passing `closeTransportOnStop: false`.
+final class GraphqlModule extends ZfaModule {
   GraphqlModule({
-    this.config,
-    this.services = const <Object>[],
-    GraphQLClient? client,
-  }) : _client = client;
+    required GraphqlTransport transport,
+    List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> interceptors =
+        const <ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>[],
+    this.closeTransportOnStop = true,
+  }) : _transport = transport,
+       _interceptors = interceptors;
 
-  /// The endpoint, headers and subscription settings the client is built from.
-  ///
-  /// Optional when a ready-made client is injected.
-  final GraphQLClientConfig? config;
+  /// Whether [stop] closes the injected transport.
+  final bool closeTransportOnStop;
 
-  /// Explicitly wired services (datasources, repositories) built by
-  /// `configureGraphqlDi` and owned by this module's lifecycle.
-  final List<Object> services;
-
-  GraphQLClient? _client;
-  WebSocketLink? _wsLink;
+  final List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> _interceptors;
+  GraphqlTransport? _transport;
+  GraphqlPort? _port;
   bool _stopped = false;
 
   @override
@@ -39,65 +41,56 @@ class GraphqlModule implements ZfaModule {
   @override
   Set<String> get dependsOn => const <String>{};
 
-  /// Phase 1: registers entity descriptors.
+  /// The port this module owns, built lazily from the transport.
   ///
-  /// This capability ships no Zorphy entities, so it registers none.
-  @override
-  void registerDescriptors(ZfaTypeRegistry registry) {}
-
-  /// Phase 2: contributes store adapters, failure classifiers and reactions.
-  ///
-  /// This module contributes nothing to the bootstrap builder today.
-  @override
-  void configure(ZfaBootstrapBuilder builder) {}
-
-  /// The configured [GraphQLClient], built lazily on first access.
-  GraphQLClient get client {
-    if (_client == null) {
-      final config = this.config;
-      if (config == null) {
-        throw StateError(
-          'GraphqlModule has no client and no GraphQLClientConfig to build one.',
-        );
-      }
-      final built = const GraphQLClientFactory().build(config);
-      _client = built.client;
-      _wsLink = built.wsLink;
-      // A rebuild after `stop()` revives the module: the next `stop()` must
-      // dispose the new link instead of returning early on a stale flag.
-      _stopped = false;
+  /// Throws a [StateError] after [stop] - a stopped module hands out nothing.
+  GraphqlPort get port {
+    final existing = _port;
+    if (existing != null) return existing;
+    final transport = _transport;
+    if (transport == null) {
+      throw StateError('GraphqlModule is stopped: no transport available');
     }
-    return _client!;
+    final built = GraphqlClient(
+      transport: transport,
+      interceptors: _interceptors,
+    );
+    _port = built;
+    return built;
   }
 
-  /// Phase 3: async startup after store hydration.
-  ///
-  /// Builds the client eagerly so a bad endpoint/transport surfaces as a typed
+  /// Phase 3: builds the port eagerly so a wiring mistake surfaces as a typed
   /// [Err] at startup instead of a raw throw on the first request.
   @override
   Future<Result<void, AppFailure>> start(ZfaContext context) async {
     final abort = context.abortFailure;
-    if (abort != null) return Err<void, AppFailure>(abort);
+    if (abort != null) return Err(abort);
     try {
-      client;
-      _stopped = false;
+      port;
       return const Ok<void, AppFailure>(null);
     } catch (error, stackTrace) {
-      return Err<void, AppFailure>(AppFailure.from(error, stackTrace));
+      return Err(AppFailure.from(error, stackTrace));
     }
   }
 
   /// Reverse-order, idempotent shutdown.
   ///
-  /// Releases the WebSocket link and the client exactly once; a second call (or
-  /// a call after a partial [start]) is a no-op and never throws.
+  /// Releases the port and, when this module owns it, closes the transport
+  /// exactly once. A close failure is swallowed: teardown has no caller to
+  /// report to, and the resource is released either way.
   @override
   Future<void> stop() async {
     if (_stopped) return;
     _stopped = true;
-    final wsLink = _wsLink;
-    _wsLink = null;
-    _client = null;
-    await wsLink?.dispose();
+    _port = null;
+    final transport = _transport;
+    _transport = null;
+    if (closeTransportOnStop && transport != null) {
+      try {
+        await transport.close();
+      } catch (_) {
+        // Teardown is not a decision; the handle is dropped regardless.
+      }
+    }
   }
 }

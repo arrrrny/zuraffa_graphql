@@ -1,0 +1,305 @@
+import 'dart:async';
+
+import 'package:test/test.dart';
+import 'package:zorphy_annotation/zorphy_annotation.dart';
+import 'package:zuraffa_core/zuraffa_core.dart';
+import 'package:zuraffa_graphql/zuraffa_graphql.dart';
+
+final class FakeTransport implements GraphqlTransport {
+  FakeTransport({this.sendHandler, this.subscribeHandler});
+
+  final List<GraphqlRequest> sent = <GraphqlRequest>[];
+  final List<GraphqlRequest> subscribed = <GraphqlRequest>[];
+  bool closed = false;
+  Future<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest)?
+  sendHandler;
+  Stream<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest)?
+  subscribeHandler;
+
+  @override
+  Future<Result<GraphqlWireResponse, AppFailure>> send(
+    GraphqlRequest request, {
+    required ZfaContext context,
+  }) {
+    sent.add(request);
+    final handler = sendHandler;
+    if (handler != null) return handler(request);
+    return Future<Result<GraphqlWireResponse, AppFailure>>.value(
+      const Ok(GraphqlWireResponse()),
+    );
+  }
+
+  @override
+  Stream<Result<GraphqlWireResponse, AppFailure>> subscribe(
+    GraphqlRequest request, {
+    required ZfaContext context,
+  }) {
+    subscribed.add(request);
+    final handler = subscribeHandler;
+    if (handler != null) return handler(request);
+    return Stream<Result<GraphqlWireResponse, AppFailure>>.value(
+      const Ok(GraphqlWireResponse()),
+    );
+  }
+
+  @override
+  Future<void> close() async {
+    closed = true;
+  }
+}
+
+GraphqlOperation<Map<String, Object?>, String> _operation({
+  GraphqlOperationKind kind = GraphqlOperationKind.query,
+  ZorphyBoundaryResult<String> Function(Map<String, Object?>)? decode,
+}) {
+  return GraphqlOperation<Map<String, Object?>, String>(
+    document: 'query Q(\$id: ID!) { name }',
+    operationName: 'Q',
+    kind: kind,
+    decodeData: decode ?? (data) => BoundaryOk(data['name']! as String),
+  );
+}
+
+void main() {
+  group('GraphqlClient.execute', () {
+    test('decodes the payload and keeps errors, headers and status', () async {
+      final transport = FakeTransport(
+        sendHandler: (request) async => const Ok(
+          GraphqlWireResponse(
+            data: <String, Object?>{'name': 'zuraffa'},
+            errors: <GraphqlError>[GraphqlError(message: 'partial')],
+            extensions: <String, Object?>{'cost': 1},
+            headers: <String, String>{'x-token': 'rotated'},
+            statusCode: 200,
+          ),
+        ),
+      );
+      final client = GraphqlClient(transport: transport);
+      final result = await client.execute(
+        _operation(),
+        variables: <String, Object?>{'id': 'p1'},
+        context: ZfaContext.root(),
+      );
+      final envelope = result.valueOrNull!;
+      expect(envelope.data, 'zuraffa');
+      expect(envelope.errors.single.message, 'partial');
+      expect(envelope.extensions, <String, Object?>{'cost': 1});
+      expect(envelope.headers, <String, String>{'x-token': 'rotated'});
+      expect(envelope.statusCode, 200);
+      expect(transport.sent.single.variables, <String, Object?>{'id': 'p1'});
+      expect(transport.sent.single.operationName, 'Q');
+    });
+
+    test('a boundary decode failure is a BoundaryViolationFailure', () async {
+      final transport = FakeTransport(
+        sendHandler: (request) async =>
+            const Ok(GraphqlWireResponse(data: <String, Object?>{'name': 7})),
+      );
+      final client = GraphqlClient(transport: transport);
+      final result = await client.execute(
+        _operation(
+          decode: (data) => const BoundaryErr<String>(
+            targetType: 'String',
+            violations: <FieldViolation>[
+              FieldViolation(path: '/name', expected: 'String', actual: 'int'),
+            ],
+          ),
+        ),
+        context: ZfaContext.root(),
+      );
+      final failure = result.errorOrNull! as BoundaryViolationFailure;
+      expect(failure.violations.single.path, '/name');
+      expect(failure.message, contains('String'));
+    });
+
+    test('errors without data are mapped', () async {
+      final transport = FakeTransport(
+        sendHandler: (request) async => const Ok(
+          GraphqlWireResponse(
+            errors: <GraphqlError>[
+              GraphqlError(
+                message: 'nope',
+                extensions: <String, Object?>{'code': 'UNAUTHENTICATED'},
+              ),
+            ],
+            statusCode: 401,
+          ),
+        ),
+      );
+      final client = GraphqlClient(transport: transport);
+      final result = await client.execute(
+        _operation(),
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isA<UnauthenticatedFailure>());
+    });
+
+    test('an empty response is an UnexpectedFailure', () async {
+      final client = GraphqlClient(transport: FakeTransport());
+      final result = await client.execute(
+        _operation(),
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isA<UnexpectedFailure>());
+    });
+
+    test('a transport failure passes through', () async {
+      final transport = FakeTransport(
+        sendHandler: (request) async =>
+            const Err(TimeoutFailure(message: 'slow')),
+      );
+      final client = GraphqlClient(transport: transport);
+      final result = await client.execute(
+        _operation(),
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isA<TimeoutFailure>());
+    });
+
+    test('a variable encoding error is normalized', () async {
+      final transport = FakeTransport();
+      final client = GraphqlClient(transport: transport);
+      final result = await client.execute(
+        GraphqlOperation<int, String>(
+          document: 'query { x }',
+          decodeData: (data) => const BoundaryOk('x'),
+        ),
+        variables: 3,
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isA<UnexpectedFailure>());
+      expect(transport.sent, isEmpty);
+    });
+
+    test('interceptors shape the request before the transport', () async {
+      final transport = FakeTransport();
+      final client = GraphqlClient(
+        transport: transport,
+        interceptors: <ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>[
+          HeaderInterceptor(
+            headers: (context) => const <String, String>{'x-market': 'tr'},
+          ),
+        ],
+      );
+      await client.execute(_operation(), context: ZfaContext.root());
+      expect(transport.sent.single.headers['x-market'], 'tr');
+    });
+
+    test('an interceptor can short-circuit the transport', () async {
+      final transport = FakeTransport();
+      final client = GraphqlClient(
+        transport: transport,
+        interceptors: <ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>[
+          PolicyMiddleware<GraphqlRequest, GraphqlWireResponse>(
+            decide: (request, context) =>
+                const PolicyDeniedFailure(message: 'denied'),
+          ),
+        ],
+      );
+      final result = await client.execute(
+        _operation(),
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isA<PolicyDeniedFailure>());
+      expect(transport.sent, isEmpty);
+    });
+  });
+
+  group('GraphqlClient.subscribe', () {
+    test('decodes every event', () async {
+      final transport = FakeTransport(
+        subscribeHandler: (request) =>
+            Stream<Result<GraphqlWireResponse, AppFailure>>.fromIterable(
+              <Result<GraphqlWireResponse, AppFailure>>[
+                const Ok(
+                  GraphqlWireResponse(data: <String, Object?>{'name': 'a'}),
+                ),
+                const Ok(
+                  GraphqlWireResponse(data: <String, Object?>{'name': 'b'}),
+                ),
+              ],
+            ),
+      );
+      final client = GraphqlClient(transport: transport);
+      final events = await client
+          .subscribe(
+            _operation(kind: GraphqlOperationKind.subscription),
+            context: ZfaContext.root(),
+          )
+          .toList();
+      expect(events.map((event) => event.valueOrNull!.data), <String>[
+        'a',
+        'b',
+      ]);
+    });
+
+    test('shapes the request with GraphqlInterceptor layers', () async {
+      final transport = FakeTransport();
+      final client = GraphqlClient(
+        transport: transport,
+        interceptors: <ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>[
+          AuthTokenInterceptor(token: () async => 'secret'),
+          HeaderInterceptor(
+            headers: (context) => const <String, String>{'x-market': 'tr'},
+          ),
+          const TelemetryMiddleware<GraphqlRequest, GraphqlWireResponse>(),
+        ],
+      );
+      await client
+          .subscribe(
+            _operation(kind: GraphqlOperationKind.subscription),
+            context: ZfaContext.root(),
+          )
+          .toList();
+      final request = transport.subscribed.single;
+      expect(request.headers['authorization'], 'Bearer secret');
+      expect(request.headers['x-market'], 'tr');
+      expect(request.kind, GraphqlOperationKind.subscription);
+    });
+
+    test('a shaping error becomes an Err event', () async {
+      final transport = FakeTransport();
+      final client = GraphqlClient(
+        transport: transport,
+        interceptors: <ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>[
+          _ThrowingInterceptor(),
+        ],
+      );
+      final events = await client
+          .subscribe(
+            _operation(kind: GraphqlOperationKind.subscription),
+            context: ZfaContext.root(),
+          )
+          .toList();
+      expect(events.single.errorOrNull, isA<UnexpectedFailure>());
+      expect(transport.subscribed, isEmpty);
+    });
+
+    test('a transport error event is preserved', () async {
+      final transport = FakeTransport(
+        subscribeHandler: (request) =>
+            Stream<Result<GraphqlWireResponse, AppFailure>>.value(
+              const Err(NetworkFailure(message: 'reset')),
+            ),
+      );
+      final client = GraphqlClient(transport: transport);
+      final events = await client
+          .subscribe(
+            _operation(kind: GraphqlOperationKind.subscription),
+            context: ZfaContext.root(),
+          )
+          .toList();
+      expect(events.single.errorOrNull, isA<NetworkFailure>());
+    });
+  });
+}
+
+final class _ThrowingInterceptor extends GraphqlInterceptor {
+  @override
+  Future<GraphqlRequest> interceptRequest(
+    GraphqlRequest request,
+    ZfaContext context,
+  ) async {
+    throw StateError('cannot shape');
+  }
+}

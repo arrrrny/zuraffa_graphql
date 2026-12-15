@@ -1,0 +1,18 @@
+# Mutant-mass weights for zmutation_gate
+# <repo-relative path> <mutant count>
+lib/src/cancellation.dart 0
+lib/src/failure/graphql_failure_mapper.dart 28
+lib/src/interceptor/graphql_interceptors.dart 45
+lib/src/module/graphql_module.dart 12
+lib/src/operation/graphql_operation.dart 7
+lib/src/port/graphql_client.dart 6
+lib/src/port/graphql_port.dart 0
+lib/src/sync/graphql_sync_transport.dart 4
+lib/src/transport/graphql_transport.dart 0
+lib/src/transport/http_graphql_transport.dart 39
+lib/src/transport/persisted_query.dart 48
+lib/src/transport/ws_graphql_transport.dart 132
+lib/src/wire/graphql_error.dart 12
+lib/src/wire/graphql_request.dart 1
+lib/src/wire/graphql_response.dart 2
+lib/src/wire/graphql_upload.dart 0

@@ -1,0 +1,272 @@
+==============================================================================
+# lib/zuraffa_graphql.dart
+==============================================================================
+
+==============================================================================
+# lib/src/failure/graphql_failure_mapper.dart
+==============================================================================
+abstract final class GraphqlFailureMapper
+  AppFailure fromHttpStatus(int statusCode, {Map<String, String> headers = const <String, String>{}, String? message, Uri? requestUri, List<GraphqlError> errors = const <GraphqlError>[]});
+  AppFailure fromGraphqlErrors(List<GraphqlError> errors, {int? statusCode});
+  AppFailure fromException(Object error, [StackTrace? stackTrace]);
+  Duration? retryAfter(Map<String, String> headers);
+
+==============================================================================
+# lib/src/interceptor/graphql_interceptors.dart
+==============================================================================
+abstract class GraphqlInterceptor
+  GraphqlInterceptor();
+  Future<GraphqlRequest> interceptRequest(GraphqlRequest request, ZfaContext context);
+  Future<Result<GraphqlWireResponse, AppFailure>> intercept(GraphqlRequest input, ZfaContext context, ZfaNext<GraphqlRequest, GraphqlWireResponse> next);
+final class AuthTokenInterceptor
+  AuthTokenInterceptor({required this.token, this.header = 'authorization', this.scheme = 'Bearer', this.onUnauthenticated});
+  Future<String?> Function() token;
+  String header;
+  String scheme;
+  Future<bool> Function()? onUnauthenticated;
+  Future<GraphqlRequest> interceptRequest(GraphqlRequest request, ZfaContext context);
+  Future<Result<GraphqlWireResponse, AppFailure>> intercept(GraphqlRequest input, ZfaContext context, ZfaNext<GraphqlRequest, GraphqlWireResponse> next);
+final class HeaderInterceptor
+  HeaderInterceptor({required this.headers});
+  Map<String, String> Function(ZfaContext context) headers;
+  Future<GraphqlRequest> interceptRequest(GraphqlRequest request, ZfaContext context);
+final class IdempotentRetryInterceptor
+  IdempotentRetryInterceptor({this.maxAttempts = 3, this.backoff = const Duration(milliseconds: 200), this.clock, this.retryOn});
+  int maxAttempts;
+  Duration backoff;
+  ZfaClock? clock;
+  bool Function(AppFailure failure)? retryOn;
+  Future<Result<GraphqlWireResponse, AppFailure>> intercept(GraphqlRequest input, ZfaContext context, ZfaNext<GraphqlRequest, GraphqlWireResponse> next);
+enum GraphqlTelemetryEvent { start, success, failure }
+abstract interface class GraphqlTelemetrySink
+  void onEvent(GraphqlTelemetryEvent event, GraphqlRequest request, ZfaContext context, {AppFailure? failure});
+final class TelemetryInterceptor
+  TelemetryInterceptor({this.sink});
+  GraphqlTelemetrySink? sink;
+  Future<Result<GraphqlWireResponse, AppFailure>> intercept(GraphqlRequest input, ZfaContext context, ZfaNext<GraphqlRequest, GraphqlWireResponse> next);
+final class GraphqlInterceptorChain
+  GraphqlInterceptorChain({required this.interceptors});
+  List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> interceptors;
+  Future<Result<GraphqlWireResponse, AppFailure>> run(GraphqlRequest request, ZfaContext context, {required ZfaHandler<GraphqlRequest, GraphqlWireResponse> handler});
+  Future<GraphqlRequest> shape(GraphqlRequest request, ZfaContext context);
+
+==============================================================================
+# lib/src/module/graphql_module.dart
+==============================================================================
+final class GraphqlModule
+  GraphqlModule({required GraphqlTransport transport, List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> interceptors = const <ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>[], this.closeTransportOnStop = true});
+  bool closeTransportOnStop;
+  String get id;
+  Set<String> get dependsOn;
+  GraphqlPort get port;
+  Future<Result<void, AppFailure>> start(ZfaContext context);
+  Future<void> stop();
+
+==============================================================================
+# lib/src/operation/graphql_operation.dart
+==============================================================================
+enum GraphqlOperationKind { query, mutation, subscription }
+final class GraphqlOperation<TVariables, TData>
+  GraphqlOperation({required this.document, required this.decodeData, this.operationName, this.kind = GraphqlOperationKind.query, this.encodeVariables, this.retryable});
+  String document;
+  String? operationName;
+  GraphqlOperationKind kind;
+  Map<String, Object?> Function(TVariables variables)? encodeVariables;
+  ZorphyBoundaryResult<TData> Function(Map<String, Object?> data) decodeData;
+  bool? retryable;
+  bool get isIdempotent;
+  Map<String, Object?> encode(TVariables? variables);
+
+==============================================================================
+# lib/src/port/graphql_client.dart
+==============================================================================
+final class GraphqlClient
+  GraphqlClient({required this.transport, List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> interceptors = const <ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>[]});
+  GraphqlTransport transport;
+  Future<Result<GraphqlResponseEnvelope<TData>, AppFailure>> execute<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});
+  Stream<Result<GraphqlResponseEnvelope<TData>, AppFailure>> subscribe<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});
+
+==============================================================================
+# lib/src/port/graphql_port.dart
+==============================================================================
+abstract interface class GraphqlPort
+  Future<Result<GraphqlResponseEnvelope<TData>, AppFailure>> execute<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});
+  Stream<Result<GraphqlResponseEnvelope<TData>, AppFailure>> subscribe<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});
+
+==============================================================================
+# lib/src/sync/graphql_sync_transport.dart
+==============================================================================
+final class GraphqlSyncPushVariables<T extends ZorphyEntityBase<K>, K>
+  GraphqlSyncPushVariables({required this.patches, required this.idempotencyKey});
+  Map<K, ZorphyPatch<T>> patches;
+  String idempotencyKey;
+final class GraphqlSyncTransport<T extends ZorphyEntityBase<K>, K>
+  GraphqlSyncTransport({required this.port, required this.context, required this.pullOperation, required this.pushOperation});
+  GraphqlPort port;
+  ZfaContext Function() context;
+  GraphqlOperation<String?, ZfaSyncPull<T, K>> pullOperation;
+  GraphqlOperation<GraphqlSyncPushVariables<T, K>, void> pushOperation;
+  Future<Result<ZfaSyncPull<T, K>, AppFailure>> remotePatches({String? cursor});
+  Future<Result<void, AppFailure>> push(Map<K, ZorphyPatch<T>> patches, {required String idempotencyKey});
+
+==============================================================================
+# lib/src/transport/graphql_transport.dart
+==============================================================================
+abstract interface class GraphqlTransport
+  Future<Result<GraphqlWireResponse, AppFailure>> send(GraphqlRequest request, {required ZfaContext context});
+  Stream<Result<GraphqlWireResponse, AppFailure>> subscribe(GraphqlRequest request, {required ZfaContext context});
+  Future<void> close();
+
+==============================================================================
+# lib/src/transport/http_graphql_transport.dart
+==============================================================================
+final class HttpGraphqlTransport
+  HttpGraphqlTransport({required this.endpoint, http.Client? client, this.defaultHeaders = const <String, String>{}, this.persistedQueries = false, String Function(String document)? hashDocument});
+  Uri endpoint;
+  Map<String, String> defaultHeaders;
+  bool persistedQueries;
+  bool get isClosed;
+  Future<Result<GraphqlWireResponse, AppFailure>> send(GraphqlRequest request, {required ZfaContext context});
+  Stream<Result<GraphqlWireResponse, AppFailure>> subscribe(GraphqlRequest request, {required ZfaContext context});
+  Future<void> close();
+
+==============================================================================
+# lib/src/transport/persisted_query.dart
+==============================================================================
+abstract final class GraphqlPersistedQuery
+  String sha256Hex(String document);
+final class _Sha256
+  String digest(List<int> message);
+
+==============================================================================
+# lib/src/transport/ws_graphql_transport.dart
+==============================================================================
+abstract interface class GraphqlWebSocket
+  Future<void> get ready;
+  Stream<Object?> get messages;
+  void send(Object? message);
+  Future<void> close();
+final class WebSocketChannelGraphqlSocket
+  WebSocketChannelGraphqlSocket(this._channel);
+  Future<void> get ready;
+  Stream<Object?> get messages;
+  void send(Object? message);
+  Future<void> close();
+typedef GraphqlWebSocketConnector = GraphqlWebSocket Function(Uri endpoint);
+GraphqlWebSocket _defaultConnector(Uri endpoint);
+final class WsGraphqlTransport
+  WsGraphqlTransport({required this.endpoint, GraphqlWebSocketConnector? connector, this.connectionParams = const <String, Object?>{}, this.clock = const ZfaSystemClock(), this.reconnectBackoff = const Duration(milliseconds: 200), this.maxReconnectAttempts = 5, this.ackTimeout = const Duration(seconds: 10)});
+  Uri endpoint;
+  Map<String, Object?> connectionParams;
+  ZfaClock clock;
+  Duration reconnectBackoff;
+  int maxReconnectAttempts;
+  Duration ackTimeout;
+  bool get isClosed;
+  int get activeSubscriptionCount;
+  Future<Result<GraphqlWireResponse, AppFailure>> send(GraphqlRequest request, {required ZfaContext context});
+  Stream<Result<GraphqlWireResponse, AppFailure>> subscribe(GraphqlRequest request, {required ZfaContext context});
+  Future<void> close();
+final class _Acked
+  _Acked();
+final class _ActiveSubscription
+  _ActiveSubscription({required this.id, required this.request, required this.context, required this.controller});
+  String id;
+  GraphqlRequest request;
+  ZfaContext context;
+  StreamController<Result<GraphqlWireResponse, AppFailure>> controller;
+
+==============================================================================
+# lib/src/wire/graphql_error.dart
+==============================================================================
+final class GraphqlError
+  GraphqlError({required this.message, this.path = const <Object?>[], this.locations = const <GraphqlSourceLocation>[], this.extensions = const <String, Object?>{}});
+  String message;
+  List<Object?> path;
+  List<GraphqlSourceLocation> locations;
+  Map<String, Object?> extensions;
+  String? get code;
+  factory GraphqlError.fromJson(Object? json);
+  Map<String, Object?> toJson();
+  String toString();
+final class GraphqlSourceLocation
+  GraphqlSourceLocation({required this.line, required this.column});
+  factory GraphqlSourceLocation.fromJson(Object? json);
+  int line;
+  int column;
+  Map<String, Object?> toJson();
+  bool ==(Object other);
+  int get hashCode;
+
+==============================================================================
+# lib/src/wire/graphql_request.dart
+==============================================================================
+final class GraphqlRequest
+  GraphqlRequest({required this.document, this.operationName, this.kind = GraphqlOperationKind.query, this.variables = const <String, Object?>{}, this.headers = const <String, String>{}, this.extensions = const <String, Object?>{}, this.uploads = const <GraphqlUpload>[], this.idempotent = true});
+  String document;
+  String? operationName;
+  GraphqlOperationKind kind;
+  Map<String, Object?> variables;
+  Map<String, String> headers;
+  Map<String, Object?> extensions;
+  List<GraphqlUpload> uploads;
+  bool idempotent;
+  GraphqlRequest copyWith({String? document, String? operationName, GraphqlOperationKind? kind, Map<String, Object?>? variables, Map<String, String>? headers, Map<String, Object?>? extensions, List<GraphqlUpload>? uploads, bool? idempotent});
+  Map<String, Object?> toJson();
+
+==============================================================================
+# lib/src/wire/graphql_response.dart
+==============================================================================
+final class GraphqlWireResponse
+  GraphqlWireResponse({this.data, this.errors = const <GraphqlError>[], this.extensions = const <String, Object?>{}, this.headers = const <String, String>{}, this.statusCode});
+  Map<String, Object?>? data;
+  List<GraphqlError> errors;
+  Map<String, Object?> extensions;
+  Map<String, String> headers;
+  int? statusCode;
+  bool get hasErrors;
+  factory GraphqlWireResponse.fromJson(Object? json, {Map<String, String> headers = const <String, String>{}, int? statusCode});
+final class GraphqlResponseEnvelope<T>
+  GraphqlResponseEnvelope({this.data, this.errors = const <GraphqlError>[], this.extensions = const <String, Object?>{}, this.headers = const <String, String>{}, this.statusCode});
+  T? data;
+  List<GraphqlError> errors;
+  Map<String, Object?> extensions;
+  Map<String, String> headers;
+  int? statusCode;
+  bool get hasErrors;
+  GraphqlResponseEnvelope<R> cast<R>();
+
+==============================================================================
+# lib/src/wire/graphql_upload.dart
+==============================================================================
+final class GraphqlUpload
+  GraphqlUpload({required this.path, required this.bytes, this.filename = 'file'});
+  String path;
+  List<int> bytes;
+  String filename;
+==============================================================================
+# lib/testing.dart
+==============================================================================
+final class GraphqlCall
+  GraphqlCall({required this.document, required this.operationName, required this.kind, required this.variables, required this.subscribed});
+  String document;
+  String? operationName;
+  GraphqlOperationKind kind;
+  Map<String, Object?> variables;
+  bool subscribed;
+final class FakeGraphqlPort
+  FakeGraphqlPort({GraphqlResponseEnvelope<Object?>? response, this.failure, this.delay = Duration.zero, List<GraphqlResponseEnvelope<Object?>>? streamResponses});
+  GraphqlResponseEnvelope<Object?> response;
+  AppFailure? failure;
+  Duration delay;
+  List<GraphqlResponseEnvelope<Object?>> streamResponses;
+  List<String> executedDocuments;
+  List<String> subscribedDocuments;
+  Future<Result<GraphqlResponseEnvelope<TData>, AppFailure>> execute<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});
+  Stream<Result<GraphqlResponseEnvelope<TData>, AppFailure>> subscribe<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});
+final class RecordingGraphqlPort
+  RecordingGraphqlPort(this.delegate);
+  GraphqlPort delegate;
+  List<GraphqlCall> calls;
+  Future<Result<GraphqlResponseEnvelope<TData>, AppFailure>> execute<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});
+  Stream<Result<GraphqlResponseEnvelope<TData>, AppFailure>> subscribe<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});

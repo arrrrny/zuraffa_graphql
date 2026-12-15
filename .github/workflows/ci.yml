@@ -4,36 +4,67 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
 
 jobs:
-  dart:
+  analyze:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout companion repo
-        uses: actions/checkout@v4
-
-      - name: Checkout core zuraffa into the workspace
-        uses: actions/checkout@v4
-        with:
-          repository: arrrrny/zuraffa
-          path: zuraffa-core
-
-      - name: Point the zuraffa override at the CI core checkout
-        run: "sed -i 's|path: \\.\\./zuraffa|path: zuraffa-core|' pubspec.yaml"
-
-      - name: Install Dart SDK
-        uses: dart-lang/setup-dart@v1
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
         with:
           sdk: stable
-
       - name: Resolve dependencies
         run: dart pub get
-
       - name: Verify formatting
-        run: dart format --set-exit-if-changed lib test
+        run: dart format --set-exit-if-changed lib test scripts
+      - name: Analyze (strict, fatal infos)
+        run: dart analyze --fatal-infos
 
-      - name: Analyze
-        run: dart analyze lib test
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: Resolve dependencies
+        run: dart pub get
+      - name: Test with 100% line coverage gate
+        run: ./scripts/coverage_gate.sh
 
-      - name: Test
-        run: dart test
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: Resolve dependencies
+        run: dart pub get
+      - name: Static security checks
+        run: ./scripts/security_check.sh
+      - name: Public API snapshot is current
+        run: dart run scripts/api_snapshot.dart --check
+      - name: Package hygiene (publish dry run)
+        run: dart pub publish --dry-run
+
+  mutation:
+    # The sweep is the expensive gate: it runs the suite once per mutant. It
+    # gates every push to master (and a manual run), sharded so one shard is
+    # minutes, not hours; a PR pays the cheaper coverage gate above.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: Resolve dependencies
+        run: dart pub get
+      - name: Mutation gate (shard ${{ matrix.shard }}/4)
+        run: ./scripts/mutation_gate.sh --run --shard ${{ matrix.shard }}/4 --out mutation-out/shard-${{ matrix.shard }}
