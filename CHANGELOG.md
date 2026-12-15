@@ -13,8 +13,6 @@
 
 ## 8.0.0-dev.33 - 2026-12-12
 
-## 8.0.0-dev.33 - 2026-12-12
-
 Zuraffa v8 migration (issue #7): the package now builds on the `zuraffa_core: ^8.0.0-dev.34` kernel with zero `package:zuraffa` and zero `get_it`/`provider`.
 
 - **Kernel dependency** -- `zuraffa: ^7.6.1` replaced by `zuraffa_core: ^8.0.0-dev.34`; the local `dependency_overrides` block is gone.

@@ -151,11 +151,23 @@ final class WsGraphqlTransport implements GraphqlTransport {
     final id = '${_nextId++}';
     final completer = Completer<Result<GraphqlWireResponse, AppFailure>>();
     _unary[id] = completer;
-    _send(<String, Object?>{
+    final sent = _send(<String, Object?>{
       'id': id,
       'type': 'subscribe',
       'payload': request.toJson(),
     });
+    if (!sent) {
+      // The socket was lost between the connection check and this write, and
+      // _handleSocketLoss already cleared _unary: nothing would ever complete
+      // the caller, so fail it here instead of stranding it.
+      _unary.remove(id);
+      return Err(
+        AppFailure.network(
+          message: 'GraphQL WebSocket lost before the operation was sent',
+          reason: NetworkFailureReason.reset,
+        ),
+      );
+    }
 
     final signal = cancellationSignal(context);
     Timer? deadlineTimer;
@@ -200,6 +212,31 @@ final class WsGraphqlTransport implements GraphqlTransport {
     late final StreamController<Result<GraphqlWireResponse, AppFailure>>
     controller;
     String? id;
+    CancellationSignal? signal;
+    Timer? deadlineTimer;
+    var cancelled = false;
+
+    void release() {
+      signal?.detach();
+      signal = null;
+      deadlineTimer?.cancel();
+      deadlineTimer = null;
+    }
+
+    void fail(AppFailure failure) {
+      if (cancelled || controller.isClosed) {
+        release();
+        return;
+      }
+      release();
+      final activeId = id;
+      if (activeId != null && _active.remove(activeId) != null) {
+        _send(<String, Object?>{'id': activeId, 'type': 'complete'});
+      }
+      controller.add(Err(failure));
+      unawaited(controller.close());
+    }
+
     controller = StreamController<Result<GraphqlWireResponse, AppFailure>>(
       onListen: () async {
         if (_closed) {
@@ -210,6 +247,13 @@ final class WsGraphqlTransport implements GraphqlTransport {
           return;
         }
         final connected = await _ensureConnected(context);
+        // The listener may cancel while the handshake is in flight; the
+        // continuation must not register an entry (or send anything) for a
+        // stream nobody listens to anymore.
+        if (cancelled) {
+          unawaited(controller.close());
+          return;
+        }
         if (connected case Err<void, AppFailure>(:final failure)) {
           controller.add(Err(failure));
           unawaited(controller.close());
@@ -234,8 +278,23 @@ final class WsGraphqlTransport implements GraphqlTransport {
           'type': 'subscribe',
           'payload': request.toJson(),
         });
+        // A live subscription observes its context for its whole life: a
+        // cancel or an elapsed deadline after the handshake still ends it.
+        final attached = cancellationSignal(context);
+        signal = attached;
+        unawaited(attached.cancelled.then((_) => fail(context.abortFailure!)));
+        final deadline = context.deadline;
+        if (deadline != null) {
+          final remaining = deadline.difference(context.clock.now);
+          deadlineTimer = Timer(
+            remaining.isNegative ? Duration.zero : remaining,
+            () => fail(AppFailure.timeout(message: 'Deadline exceeded')),
+          );
+        }
       },
       onCancel: () {
+        cancelled = true;
+        release();
         final activeId = id;
         if (activeId == null) return;
         if (_active.remove(activeId) != null) {
@@ -461,14 +520,21 @@ final class WsGraphqlTransport implements GraphqlTransport {
     return const <GraphqlError>[];
   }
 
-  void _send(Map<String, Object?> message) {
+  /// Sends [message], reporting whether it reached the socket.
+  ///
+  /// A `false` answer means the message was NOT written: the transport is
+  /// closed, the socket is already gone, or the sink closed underneath the
+  /// write. Callers that own a pending completer must settle it themselves.
+  bool _send(Map<String, Object?> message) {
     final socket = _socket;
-    if (_closed || socket == null) return;
+    if (_closed || socket == null) return false;
     try {
       socket.send(jsonEncode(message));
+      return true;
     } on StateError {
       // The sink closed between the state check and the write; the socket
       // loss handler already owns the pending state.
+      return false;
     }
   }
 
@@ -508,12 +574,25 @@ final class WsGraphqlTransport implements GraphqlTransport {
         }
         return;
       }
+      final abort = context.abortFailure;
+      if (abort != null) {
+        // A cancelled context, an elapsed deadline or an exhausted budget is
+        // a decision, not a transient: another attempt cannot change it.
+        _failActive(abort);
+        return;
+      }
     }
     if (_active.isEmpty) return;
-    final failure = AppFailure.network(
-      message: 'GraphQL WebSocket reconnect attempts exhausted',
-      reason: NetworkFailureReason.reset,
+    _failActive(
+      AppFailure.network(
+        message: 'GraphQL WebSocket reconnect attempts exhausted',
+        reason: NetworkFailureReason.reset,
+      ),
     );
+  }
+
+  /// Settles every active subscription with [failure].
+  void _failActive(AppFailure failure) {
     final active = _active.values.toList(growable: false);
     _active.clear();
     for (final subscription in active) {
