@@ -1,0 +1,525 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:test/test.dart';
+import 'package:zuraffa_core/zuraffa_core.dart';
+import 'package:zuraffa_graphql/zuraffa_graphql.dart';
+
+final Uri _endpoint = Uri.parse('https://api.example.com/graphql');
+
+final class _FakeHttpClient extends http.BaseClient {
+  _FakeHttpClient(this.handler);
+
+  final Future<http.StreamedResponse> Function(http.BaseRequest request)
+  handler;
+  final List<http.BaseRequest> requests = <http.BaseRequest>[];
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    requests.add(request);
+    return handler(request);
+  }
+
+  @override
+  void close() {
+    closed = true;
+  }
+}
+
+http.StreamedResponse _jsonResponse(
+  Object? body, {
+  int status = 200,
+  Map<String, String> headers = const <String, String>{},
+}) {
+  return http.StreamedResponse(
+    Stream<List<int>>.value(utf8.encode(jsonEncode(body))),
+    status,
+    headers: headers,
+    request: http.Request('POST', _endpoint),
+  );
+}
+
+http.StreamedResponse _rawResponse(String body, {int status = 200}) {
+  return http.StreamedResponse(
+    Stream<List<int>>.value(utf8.encode(body)),
+    status,
+    request: http.Request('POST', _endpoint),
+  );
+}
+
+void main() {
+  group('HttpGraphqlTransport.send', () {
+    test('posts the GraphQL payload and returns the wire response', () async {
+      final client = _FakeHttpClient(
+        (request) async => _jsonResponse(
+          <String, Object?>{
+            'data': <String, Object?>{'name': 'zuraffa'},
+            'errors': <Object?>[
+              <String, Object?>{'message': 'partial'},
+            ],
+            'extensions': <String, Object?>{'cost': 2},
+          },
+          headers: <String, String>{'vendure-auth-token': 'rotated'},
+        ),
+      );
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+        defaultHeaders: <String, String>{'x-default': '1'},
+      );
+
+      final result = await transport.send(
+        const GraphqlRequest(
+          document: 'query Q(\$id: ID!) { product(id: \$id) { name } }',
+          operationName: 'Q',
+          variables: <String, Object?>{'id': 'p1'},
+          headers: <String, String>{'x-call': '2'},
+        ),
+        context: ZfaContext.root(),
+      );
+
+      final wire = result.valueOrNull!;
+      expect(wire.data, <String, Object?>{'name': 'zuraffa'});
+      expect(wire.errors.single.message, 'partial');
+      expect(wire.extensions, <String, Object?>{'cost': 2});
+      expect(wire.headers['vendure-auth-token'], 'rotated');
+      expect(wire.statusCode, 200);
+
+      final sent = client.requests.single;
+      expect(sent.method, 'POST');
+      expect(sent.url, _endpoint);
+      expect(sent.headers['x-default'], '1');
+      expect(sent.headers['x-call'], '2');
+      expect(sent.headers['content-type'], startsWith('application/json'));
+      final body = jsonDecode((sent as http.Request).body) as Map;
+      expect(body['query'], contains('product'));
+      expect(body['operationName'], 'Q');
+      expect(body['variables'], <String, Object?>{'id': 'p1'});
+
+      await transport.close();
+    });
+
+    test('a non-2xx status becomes a typed failure', () async {
+      final client = _FakeHttpClient(
+        (request) async => _jsonResponse(
+          <String, Object?>{
+            'errors': <Object?>[
+              <String, Object?>{'message': 'slow down'},
+            ],
+          },
+          status: 429,
+          headers: <String, String>{'retry-after': '3'},
+        ),
+      );
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isA<RateLimitFailure>());
+      expect(
+        (result.errorOrNull! as RateLimitFailure).retryAfter,
+        const Duration(seconds: 3),
+      );
+      await transport.close();
+    });
+
+    test('a malformed JSON body is a protocol failure', () async {
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: _FakeHttpClient((request) async => _rawResponse('{not json')),
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      final failure = result.errorOrNull! as NetworkFailure;
+      expect(failure.reason, NetworkFailureReason.protocol);
+      expect(failure.message, contains('Malformed GraphQL response'));
+      await transport.close();
+    });
+
+    test('a non-object JSON body is a protocol failure', () async {
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: _FakeHttpClient((request) async => _rawResponse('[]')),
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      final failure = result.errorOrNull! as NetworkFailure;
+      expect(failure.reason, NetworkFailureReason.protocol);
+      expect(failure.statusCode, 200);
+      await transport.close();
+    });
+
+    test('a client exception is normalized', () async {
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: _FakeHttpClient(
+          (request) async => throw http.ClientException('offline', _endpoint),
+        ),
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isA<NetworkFailure>());
+      await transport.close();
+    });
+
+    test('an already-cancelled context never touches the client', () async {
+      final client = _FakeHttpClient((request) async => _jsonResponse(null));
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+      );
+      final token = CancellationToken()..cancel('operator');
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(cancellation: token),
+      );
+      expect(result.errorOrNull, isA<CancelledFailure>());
+      expect(client.requests, isEmpty);
+      await transport.close();
+    });
+
+    test('an in-flight cancellation aborts the request', () async {
+      final token = CancellationToken();
+      final client = _FakeHttpClient((request) async {
+        final trigger = (request as http.Abortable).abortTrigger;
+        await trigger;
+        throw http.RequestAbortedException(request.url);
+      });
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+      );
+      final future = transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(cancellation: token),
+      );
+      token.cancel('operator');
+      final result = await future;
+      expect(result.errorOrNull, isA<CancelledFailure>());
+      await transport.close();
+    });
+
+    test('an elapsed deadline fails before sending', () async {
+      final client = _FakeHttpClient((request) async => _jsonResponse(null));
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(
+          deadline: DateTime.now().subtract(const Duration(seconds: 1)),
+        ),
+      );
+      expect(result.errorOrNull, isA<TimeoutFailure>());
+      expect(client.requests, isEmpty);
+      await transport.close();
+    });
+
+    test('a deadline that elapses in flight aborts the request', () async {
+      final client = _FakeHttpClient((request) async {
+        final trigger = (request as http.Abortable).abortTrigger;
+        await trigger;
+        throw http.RequestAbortedException(request.url);
+      });
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(
+          deadline: DateTime.now().add(const Duration(milliseconds: 50)),
+        ),
+      );
+      expect(result.errorOrNull, isA<TimeoutFailure>());
+      await transport.close();
+    });
+
+    test(
+      'a context that goes dead while the body streams drops the answer',
+      () async {
+        final token = CancellationToken();
+        final client = _FakeHttpClient((request) async {
+          // The headers arrive, then the context dies while the body streams.
+          token.cancel('operator');
+          return _jsonResponse(<String, Object?>{'data': <String, Object?>{}});
+        });
+
+        final transport = HttpGraphqlTransport(
+          endpoint: _endpoint,
+          client: client,
+        );
+        final result = await transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(cancellation: token),
+        );
+        expect(result.errorOrNull, isA<CancelledFailure>());
+        await transport.close();
+      },
+    );
+
+    test(
+      'a client-side abort without a context abort is a cancellation',
+      () async {
+        final transport = HttpGraphqlTransport(
+          endpoint: _endpoint,
+          client: _FakeHttpClient(
+            (request) async => throw http.RequestAbortedException(request.url),
+          ),
+        );
+        final result = await transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(),
+        );
+        expect(result.errorOrNull, isA<CancelledFailure>());
+        await transport.close();
+      },
+    );
+
+    test('a raw error after a context abort reports the abort', () async {
+      final token = CancellationToken();
+      final client = _FakeHttpClient((request) async {
+        final trigger = (request as http.Abortable).abortTrigger;
+        await trigger;
+        throw StateError('after abort');
+      });
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+      );
+      final future = transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(cancellation: token),
+      );
+      token.cancel('operator');
+      expect((await future).errorOrNull, isA<CancelledFailure>());
+      await transport.close();
+    });
+  });
+
+  group('HttpGraphqlTransport APQ', () {
+    test('sends the hash first, then the document on not-found', () async {
+      final bodies = <Map<String, Object?>>[];
+      final client = _FakeHttpClient((request) async {
+        final body = jsonDecode((request as http.Request).body) as Map;
+        bodies.add(body.cast<String, Object?>());
+        if (!body.containsKey('query')) {
+          return _jsonResponse(<String, Object?>{
+            'errors': <Object?>[
+              <String, Object?>{
+                'message': 'PersistedQueryNotFound',
+                'extensions': <String, Object?>{
+                  'code': 'PERSISTED_QUERY_NOT_FOUND',
+                },
+              },
+            ],
+          });
+        }
+        return _jsonResponse(<String, Object?>{
+          'data': <String, Object?>{'ok': true},
+        });
+      });
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+        persistedQueries: true,
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { ok }'),
+        context: ZfaContext.root(),
+      );
+      expect(result.valueOrNull!.data, <String, Object?>{'ok': true});
+      expect(bodies, hasLength(2));
+      expect(bodies[0].containsKey('query'), isFalse);
+      final extension = bodies[0]['extensions']! as Map;
+      expect(
+        (extension['persistedQuery']! as Map)['sha256Hash'],
+        hasLength(64),
+      );
+      expect(bodies[1]['query'], 'query { ok }');
+      await transport.close();
+    });
+
+    test('a supported hash is a single request', () async {
+      final client = _FakeHttpClient(
+        (request) async => _jsonResponse(<String, Object?>{
+          'data': <String, Object?>{'x': 1},
+        }),
+      );
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+        persistedQueries: true,
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      expect(result.isOk, isTrue);
+      expect(client.requests, hasLength(1));
+      await transport.close();
+    });
+
+    test('PERSISTED_QUERY_NOT_SUPPORTED also retries', () async {
+      var calls = 0;
+      final client = _FakeHttpClient((request) async {
+        calls++;
+        if (calls == 1) {
+          return _jsonResponse(<String, Object?>{
+            'errors': <Object?>[
+              <String, Object?>{
+                'message': 'unsupported',
+                'extensions': <String, Object?>{
+                  'code': 'PERSISTED_QUERY_NOT_SUPPORTED',
+                },
+              },
+            ],
+          });
+        }
+        return _jsonResponse(<String, Object?>{'data': <String, Object?>{}});
+      });
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+        persistedQueries: true,
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      expect(result.isOk, isTrue);
+      expect(calls, 2);
+      await transport.close();
+    });
+
+    test('a different error does not retry', () async {
+      var calls = 0;
+      final client = _FakeHttpClient((request) async {
+        calls++;
+        return _jsonResponse(<String, Object?>{
+          'errors': <Object?>[
+            <String, Object?>{'message': 'bad input'},
+          ],
+        });
+      });
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+        persistedQueries: true,
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      expect(result.isOk, isTrue);
+      expect(result.valueOrNull!.hasErrors, isTrue);
+      expect(calls, 1);
+      await transport.close();
+    });
+  });
+
+  group('HttpGraphqlTransport uploads', () {
+    test('builds a GraphQL multipart request', () async {
+      late http.MultipartRequest captured;
+      final client = _FakeHttpClient((request) async {
+        captured = request as http.MultipartRequest;
+        return _jsonResponse(<String, Object?>{'data': <String, Object?>{}});
+      });
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+      );
+      final result = await transport.send(
+        const GraphqlRequest(
+          document: 'mutation (\$file: Upload!) { upload(file: \$file) }',
+          variables: <String, Object?>{'file': null},
+          uploads: <GraphqlUpload>[
+            GraphqlUpload(
+              path: 'variables.file',
+              bytes: <int>[1, 2, 3],
+              filename: 'avatar.png',
+            ),
+          ],
+        ),
+        context: ZfaContext.root(),
+      );
+      expect(result.isOk, isTrue);
+      expect(captured.fields['operations'], contains('"file":null'));
+      expect(jsonDecode(captured.fields['map']!), <String, Object?>{
+        '0': <String>['variables.file'],
+      });
+      expect(captured.files.single.field, '0');
+      expect(captured.files.single.filename, 'avatar.png');
+      await transport.close();
+    });
+  });
+
+  group('HttpGraphqlTransport lifecycle', () {
+    test('closes only a client it created', () async {
+      final injected = _FakeHttpClient((request) async => _jsonResponse(null));
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: injected,
+      );
+      await transport.close();
+      expect(injected.closed, isFalse);
+      expect(transport.isClosed, isTrue);
+    });
+
+    test('owns and closes its own client', () async {
+      final transport = HttpGraphqlTransport(endpoint: _endpoint);
+      await transport.close();
+      expect(transport.isClosed, isTrue);
+    });
+
+    test(
+      'close is idempotent and send after close is a typed failure',
+      () async {
+        final injected = _FakeHttpClient(
+          (request) async => _jsonResponse(null),
+        );
+        final transport = HttpGraphqlTransport(
+          endpoint: _endpoint,
+          client: injected,
+        );
+        await transport.close();
+        await transport.close();
+        final result = await transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(),
+        );
+        expect(result.errorOrNull, isA<UnexpectedFailure>());
+        expect(injected.requests, isEmpty);
+      },
+    );
+
+    test('subscriptions are not supported over HTTP', () async {
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: _FakeHttpClient((request) async => _jsonResponse(null)),
+      );
+      final events = await transport
+          .subscribe(
+            const GraphqlRequest(document: 'subscription { x }'),
+            context: ZfaContext.root(),
+          )
+          .toList();
+      expect(events, hasLength(1));
+      expect(events.single.errorOrNull, isA<UnexpectedFailure>());
+      await transport.close();
+    });
+  });
+}

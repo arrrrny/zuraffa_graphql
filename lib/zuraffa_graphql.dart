@@ -1,23 +1,24 @@
-/// GraphQL capability for Zuraffa (optional companion package).
+/// GraphQL protocol driver for Zuraffa (the Layer 1.5 runtime).
+
 ///
-/// Spec 1653-trim-heavy-deps (issue #1661): the graphql/gql-backed
-/// surface moved out of the core package so core-only consumers stop
-/// carrying the GraphQL stack. See the core CHANGELOG for the migration
-/// map (old core export -> this package).
+/// This package is a small, hand-written protocol driver over the
+/// `zuraffa_core` kernel: typed operations, HTTP and WebSocket transports, an
+/// interceptor chain and a sync transport. Schema introspection, SDL parsing
+/// and code generation live exclusively in `zuraffa_codegen`.
 library;
 
-export 'src/client/graphql_client_factory.dart';
-export 'src/client/graphql_client_provider.dart';
-export 'src/client/subscription_stream.dart';
-export 'src/datasource_generator.dart';
-export 'src/di_generator.dart';
-export 'src/gql/documents_dart_generator.dart';
-export 'src/gql/graphql_document_builder.dart';
-export 'src/gql/naming_utils.dart';
-export 'src/graphql/graphql.dart';
-export 'src/graphql_generate_command.dart';
+export 'src/failure/graphql_failure_mapper.dart';
+export 'src/interceptor/graphql_interceptors.dart';
 export 'src/module/graphql_module.dart';
+export 'src/operation/graphql_operation.dart';
+export 'src/port/graphql_client.dart';
 export 'src/port/graphql_port.dart';
-export 'src/preservers/gql_file_preserver.dart';
-export 'src/slice_orchestrator.dart';
-export 'src/validators/graphql_validator.dart';
+export 'src/sync/graphql_sync_transport.dart';
+export 'src/transport/graphql_transport.dart';
+export 'src/transport/http_graphql_transport.dart';
+export 'src/transport/persisted_query.dart';
+export 'src/transport/ws_graphql_transport.dart';
+export 'src/wire/graphql_error.dart';
+export 'src/wire/graphql_request.dart';
+export 'src/wire/graphql_response.dart';
+export 'src/wire/graphql_upload.dart';

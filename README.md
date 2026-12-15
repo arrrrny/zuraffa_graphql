@@ -1,38 +1,39 @@
-<!-- ZURAFFA-LAUNCH-PROMO (valid until Dec 1, 2026) -->
-## 🦒 [Zuraffa Browser](https://zuraffa.com) — now live
-
-<div align="center">
-  <a href="https://zuraffa.com"><img src="https://zuraffa.com/img/zuraffa-browser-home.jpg" alt="Zuraffa Browser — 10 Browsers. One window." width="800"></a>
-</div>
-
-**[Zuraffa Browser](https://zuraffa.com)** — the multi-tasking browser for AI agents & humans — is live on the [Mac App Store](https://apps.apple.com/app/id6811352058).
-
-🎁 **Launch offer: 6 months free with code `ZURAFFA`** — no credit card, no subscription, no payment. Redeem in-app until **Dec 1, 2026**.
-
----
-
 # zuraffa_graphql
 
-GraphQL capability for [Zuraffa](https://pub.dev/packages/zuraffa) — the GraphQL
-client surface, schema-driven datasource generation, and `.gql` document
-tooling.
+A lean GraphQL **protocol driver** for [Zuraffa](https://zuraffa.com) v8: typed
+operations, HTTP and WebSocket transports, an interceptor chain and a sync
+transport, all built on the `zuraffa_core` kernel.
 
-This is an **optional companion package**: it carries the heavyweight
-`graphql`/`gql` dependency stack so that core-only consumers stay lean
-(issue [#1661](https://github.com/arrrrny/zuraffa/issues/1661)). In zuraffa
-≤6.x these APIs lived in `package:zuraffa` itself — see the
-[core CHANGELOG](https://github.com/arrrrny/zuraffa/blob/master/CHANGELOG.md)
-for the full migration map.
+It is a Layer 1.5 package: a small, hand-written runtime driver. Schema
+introspection, SDL parsing and code generation live in `zuraffa_codegen`,
+which generates downstream GraphQL SDKs; this package only speaks the wire
+protocol.
 
 ## Features
 
-- **Client wiring** — `GraphQLClientFactory`, `GraphQLClientProvider`,
-  `SubscriptionStream<T>`, `GraphQLClientConfig`
-- **Schema-driven codegen** — `DatasourceGenerator`, `DiGenerator`,
-  `SliceOrchestrator`
-- **`.gql` documents** — `GraphqlDocumentBuilder`, `DocumentsDartGenerator`,
-  `NamingUtils`, `GqlFilePreserver`
-- **Validation & commands** — `GraphQLValidator`, `GraphqlGenerateCommand`
+- **Typed operations** - `GraphqlOperation<TVariables, TData>` carries a
+  pre-printed document (no runtime `gql()` AST parsing), an optional variable
+  encoder and a boundary-safe data decoder (`ZorphyBoundaryResult`).
+- **HTTP transport** - `HttpGraphqlTransport`: cancellable in flight
+  (`ZfaContext` cancellation and deadline), keeps response headers, status and
+  extensions, supports Automatic Persisted Queries and GraphQL multipart
+  uploads.
+- **WebSocket transport** - `WsGraphqlTransport`: the
+  `graphql-transport-ws` protocol (`connection_init`/`ack`, `ping`/`pong`,
+  subscriptions), reconnect with `ZfaClock` backoff and active-subscription
+  re-subscribe, and a clean `complete` frame when a subscription is cancelled.
+- **Interceptor chain** - `GraphqlInterceptor` layers are `zuraffa_core`
+  `ZfaMiddleware`s, so kernel layers (`RetryMiddleware`,
+  `TelemetryMiddleware`, and `CircuitBreakerMiddleware` once published)
+  compose with auth-token rotation, dynamic headers, idempotent-only retry and
+  telemetry.
+- **Typed failures** - every HTTP/GraphQL error maps onto the kernel
+  `AppFailure` union (`UnauthenticatedFailure`, `PolicyDeniedFailure`,
+  `RateLimitFailure`, `NetworkFailure`, ...).
+- **Sync** - `GraphqlSyncTransport` implements `ZfaSyncTransport` over a
+  typed pull/push operation pair.
+- **Testing** - `package:zuraffa_graphql/testing.dart` ships
+  `FakeGraphqlPort` and `RecordingGraphqlPort`.
 
 ## Install
 
@@ -40,42 +41,73 @@ for the full migration map.
 dart pub add zuraffa_graphql
 ```
 
-Requires `zuraffa_core: ^8.0.0-dev.34`.
-
 ## Usage
 
-Enable the capability in your Zuraffa project:
+```dart
+import 'package:zuraffa_core/zuraffa_core.dart';
+import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
-```bash
-zfa plugin enable graphql
+const productById = GraphqlOperation<Map<String, Object?>, Map<String, Object?>>(
+  document: r'query Product($id: ID!) { product(id: $id) { id name } }',
+  operationName: 'Product',
+  decodeData: BoundaryOk, // or a generated boundary decoder
+);
+
+final client = GraphqlClient(
+  transport: HttpGraphqlTransport(
+    endpoint: Uri.parse('https://api.example.com/graphql'),
+  ),
+  interceptors: [
+    AuthTokenInterceptor(token: () async => await session.accessToken()),
+    IdempotentRetryInterceptor(),
+  ],
+);
+
+final result = await client.execute(
+  productById,
+  variables: {'id': 'p1'},
+  context: ZfaContext.root(),
+);
+result.fold(
+  (envelope) => print(envelope.data),
+  (failure) => print(failure.message),
+);
 ```
 
-Then import the surface you need:
+A subscription runs on the WebSocket transport:
 
 ```dart
-import 'package:zuraffa_graphql/zuraffa_graphql.dart';
+final ws = WsGraphqlTransport(
+  endpoint: Uri.parse('wss://api.example.com/graphql'),
+);
+final client = GraphqlClient(transport: ws);
+await for (final event in client.subscribe(ticker, context: ZfaContext.root())) {
+  // every event is a Result<GraphqlResponseEnvelope<T>, AppFailure>
+}
 ```
+
+## Dependencies
+
+Runtime: `zuraffa_core`, `zorphy_annotation`, `http`, `web_socket_channel`,
+`meta`. No build-time package: plain `dart pub get`, `dart analyze` and
+`dart test` work without code generation.
 
 ## Development
 
-This repository is a standalone split from the core `zuraffa` monorepo
-(issue [#1690](https://github.com/arrrrny/zuraffa/issues/1690) §4) with full
-git history preserved. Its `pubspec.yaml` depends on the published
-`zuraffa_core: ^8.0.0-dev.34` kernel and carries no local
-`dependency_overrides`, so `dart pub get`, `dart analyze`, and `dart test`
-run against pub.dev with no sibling checkout:
-
 ```bash
 dart pub get
-dart analyze
-dart test -j 2
+dart format --set-exit-if-changed lib test scripts
+dart analyze --fatal-infos
+./scripts/coverage_gate.sh     # tests + 100% line coverage gate
+./scripts/mutation_gate.sh     # 100% mutation gate (shardable)
+./scripts/security_check.sh   # static security checks
+dart run scripts/api_snapshot.dart --check   # public API snapshot
 ```
 
-See [PUBLISH.md](PUBLISH.md) before releasing.
+CI runs the same scripts; see `.github/workflows/ci.yml`.
 
 ## Links
 
 - [Repository](https://github.com/arrrrny/zuraffa_graphql)
 - [Issue tracker](https://github.com/arrrrny/zuraffa_graphql/issues)
-- [Zuraffa core](https://github.com/arrrrny/zuraffa) ·
-  [zuraffa_core on pub.dev](https://pub.dev/packages/zuraffa_core)
+- [Zuraffa](https://zuraffa.com) · [zuraffa_core on pub.dev](https://pub.dev/packages/zuraffa_core)

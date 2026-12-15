@@ -1,0 +1,557 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:web_socket_channel/web_socket_channel.dart';
+import 'package:zuraffa_core/zuraffa_core.dart';
+
+import '../cancellation.dart';
+import '../failure/graphql_failure_mapper.dart';
+import '../wire/graphql_error.dart';
+import '../wire/graphql_request.dart';
+import '../wire/graphql_response.dart';
+import 'graphql_transport.dart';
+
+/// The minimal socket a GraphQL WebSocket transport needs.
+///
+/// The transport drives this port instead of a concrete `WebSocketChannel`, so
+/// a proof supplies a plain in-memory socket and the platform package stays in
+/// the adapter below.
+abstract interface class GraphqlWebSocket {
+  /// Completes when the connection is established.
+  Future<void> get ready;
+
+  /// Messages arriving from the server.
+  Stream<Object?> get messages;
+
+  /// Sends one message.
+  void send(Object? message);
+
+  /// Closes the connection.
+  Future<void> close();
+}
+
+/// [GraphqlWebSocket] over `package:web_socket_channel`.
+final class WebSocketChannelGraphqlSocket implements GraphqlWebSocket {
+  const WebSocketChannelGraphqlSocket(this._channel);
+
+  final WebSocketChannel _channel;
+
+  @override
+  Future<void> get ready => _channel.ready;
+
+  @override
+  Stream<Object?> get messages => _channel.stream;
+
+  @override
+  void send(Object? message) => _channel.sink.add(message);
+
+  @override
+  Future<void> close() => _channel.sink.close();
+}
+
+/// Opens a [GraphqlWebSocket] to [endpoint].
+///
+/// The seam exists so tests (and hosts with their own socket stack) can supply
+/// the socket. The default connects with the `graphql-transport-ws`
+/// subprotocol.
+typedef GraphqlWebSocketConnector = GraphqlWebSocket Function(Uri endpoint);
+
+GraphqlWebSocket _defaultConnector(Uri endpoint) =>
+    WebSocketChannelGraphqlSocket(
+      WebSocketChannel.connect(
+        endpoint,
+        protocols: const <String>['graphql-transport-ws'],
+      ),
+    );
+
+/// GraphQL over WebSocket, implementing the `graphql-transport-ws` protocol.
+///
+/// The protocol is a small state machine: the socket opens, the client sends
+/// `connection_init` and waits for `connection_ack`, then every operation is
+/// an id-tagged `subscribe` whose events are `next` messages until `complete`.
+/// `ping` is answered with `pong`. This transport implements that machine,
+/// including:
+///
+/// * unary calls (queries and mutations) over the same socket;
+/// * cancellation - a cancelled operation sends `complete` and releases its
+///   caller;
+/// * reconnect with [ZfaClock] backoff after an unexpected close, re-sending
+///   `subscribe` for every still-active subscription;
+/// * a clean `onCancel` - closing a subscription stream sends `complete`.
+final class WsGraphqlTransport implements GraphqlTransport {
+  WsGraphqlTransport({
+    required this.endpoint,
+    GraphqlWebSocketConnector? connector,
+    this.connectionParams = const <String, Object?>{},
+    this.clock = const ZfaSystemClock(),
+    this.reconnectBackoff = const Duration(milliseconds: 200),
+    this.maxReconnectAttempts = 5,
+    this.ackTimeout = const Duration(seconds: 10),
+  }) : _connector = connector ?? _defaultConnector;
+
+  /// The `ws(s)://` GraphQL endpoint.
+  final Uri endpoint;
+
+  /// Payload sent with `connection_init` (auth tokens, client identity).
+  final Map<String, Object?> connectionParams;
+
+  /// Clock the reconnect backoff waits on.
+  final ZfaClock clock;
+
+  /// Base delay between reconnect attempts; attempt `n` waits `n * base`.
+  final Duration reconnectBackoff;
+
+  /// Reconnect attempts before active subscriptions are failed.
+  final int maxReconnectAttempts;
+
+  /// How long a connection may take to answer `connection_ack`.
+  final Duration ackTimeout;
+
+  final GraphqlWebSocketConnector _connector;
+
+  GraphqlWebSocket? _socket;
+  // The subscription is cancelled in close() and _disconnect(); the field
+  // holds it across those methods, so the linter cannot see the cancel.
+  // ignore: cancel_subscriptions
+  StreamSubscription<dynamic>? _socketSubscription;
+  Completer<void>? _ack;
+  Future<Result<void, AppFailure>>? _connecting;
+  bool _acked = false;
+  bool _closed = false;
+  int _nextId = 0;
+  int _reconnectAttempts = 0;
+  final Map<String, _ActiveSubscription> _active =
+      <String, _ActiveSubscription>{};
+  final Map<String, Completer<Result<GraphqlWireResponse, AppFailure>>> _unary =
+      <String, Completer<Result<GraphqlWireResponse, AppFailure>>>{};
+
+  /// Whether [close] has already run.
+  bool get isClosed => _closed;
+
+  /// The number of live subscriptions.
+  int get activeSubscriptionCount => _active.length;
+
+  @override
+  Future<Result<GraphqlWireResponse, AppFailure>> send(
+    GraphqlRequest request, {
+    required ZfaContext context,
+  }) async {
+    if (_closed) {
+      return Err(
+        AppFailure.unexpected(message: 'WsGraphqlTransport is closed'),
+      );
+    }
+    final abort = context.abortFailure;
+    if (abort != null) return Err(abort);
+    final connected = await _ensureConnected(context);
+    if (connected case Err<void, AppFailure>(:final failure)) {
+      return Err(failure);
+    }
+
+    final id = '${_nextId++}';
+    final completer = Completer<Result<GraphqlWireResponse, AppFailure>>();
+    _unary[id] = completer;
+    _send(<String, Object?>{
+      'id': id,
+      'type': 'subscribe',
+      'payload': request.toJson(),
+    });
+
+    final signal = cancellationSignal(context);
+    Timer? deadlineTimer;
+    final deadline = context.deadline;
+    if (deadline != null) {
+      final remaining = deadline.difference(context.clock.now);
+      deadlineTimer = Timer(
+        remaining.isNegative ? Duration.zero : remaining,
+        () {
+          if (!completer.isCompleted) {
+            completer.complete(
+              Err(AppFailure.timeout(message: 'Deadline exceeded')),
+            );
+          }
+        },
+      );
+    }
+
+    final result = await Future.any<Result<GraphqlWireResponse, AppFailure>>([
+      completer.future,
+      signal.cancelled.then(
+        (_) => Err<GraphqlWireResponse, AppFailure>(
+          // The signal only fires when the context's token is cancelled, so
+          // an abort failure always exists here.
+          context.abortFailure!,
+        ),
+      ),
+    ]);
+    signal.detach();
+    deadlineTimer?.cancel();
+    if (_unary.remove(id) != null) {
+      _send(<String, Object?>{'id': id, 'type': 'complete'});
+    }
+    return result;
+  }
+
+  @override
+  Stream<Result<GraphqlWireResponse, AppFailure>> subscribe(
+    GraphqlRequest request, {
+    required ZfaContext context,
+  }) {
+    late final StreamController<Result<GraphqlWireResponse, AppFailure>>
+    controller;
+    String? id;
+    controller = StreamController<Result<GraphqlWireResponse, AppFailure>>(
+      onListen: () async {
+        if (_closed) {
+          controller.add(
+            Err(AppFailure.unexpected(message: 'WsGraphqlTransport is closed')),
+          );
+          unawaited(controller.close());
+          return;
+        }
+        final connected = await _ensureConnected(context);
+        if (connected case Err<void, AppFailure>(:final failure)) {
+          controller.add(Err(failure));
+          unawaited(controller.close());
+          return;
+        }
+        if (_closed) {
+          controller.add(
+            Err(AppFailure.unexpected(message: 'WsGraphqlTransport is closed')),
+          );
+          unawaited(controller.close());
+          return;
+        }
+        id = '${_nextId++}';
+        _active[id!] = _ActiveSubscription(
+          id: id!,
+          request: request,
+          context: context,
+          controller: controller,
+        );
+        _send(<String, Object?>{
+          'id': id,
+          'type': 'subscribe',
+          'payload': request.toJson(),
+        });
+      },
+      onCancel: () {
+        final activeId = id;
+        if (activeId == null) return;
+        if (_active.remove(activeId) != null) {
+          _send(<String, Object?>{'id': activeId, 'type': 'complete'});
+        }
+      },
+    );
+    return controller.stream;
+  }
+
+  @override
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    final active = _active.values.toList(growable: false);
+    _active.clear();
+    for (final subscription in active) {
+      unawaited(subscription.controller.close());
+    }
+    final pending = _unary.values.toList(growable: false);
+    _unary.clear();
+    for (final completer in pending) {
+      if (!completer.isCompleted) {
+        completer.complete(
+          Err(AppFailure.cancelled(message: 'WsGraphqlTransport closed')),
+        );
+      }
+    }
+    final ack = _ack;
+    _ack = null;
+    if (ack != null && !ack.isCompleted) {
+      ack.completeError(
+        AppFailure.cancelled(message: 'WsGraphqlTransport closed'),
+      );
+    }
+    final subscription = _socketSubscription;
+    _socketSubscription = null;
+    await subscription?.cancel();
+    final socket = _socket;
+    _socket = null;
+    await socket?.close();
+  }
+
+  Future<Result<void, AppFailure>> _ensureConnected(ZfaContext context) {
+    if (_acked && _socket != null) {
+      return Future<Result<void, AppFailure>>.value(
+        const Ok<void, AppFailure>(null),
+      );
+    }
+    final pending = _connecting;
+    if (pending != null) return pending;
+    final future = _connect(context);
+    _connecting = future;
+    return future.whenComplete(() => _connecting = null);
+  }
+
+  Future<Result<void, AppFailure>> _connect(ZfaContext context) async {
+    final abort = context.abortFailure;
+    if (abort != null) return Err(abort);
+    try {
+      final socket = _connector(endpoint);
+      _socket = socket;
+      _acked = false;
+      _socketSubscription = socket.messages.listen(
+        _handleMessage,
+        onError: (Object error, StackTrace stackTrace) => _handleSocketLoss(
+          GraphqlFailureMapper.fromException(error, stackTrace),
+        ),
+        onDone: () => _handleSocketLoss(
+          AppFailure.network(
+            message: 'GraphQL WebSocket closed',
+            reason: NetworkFailureReason.reset,
+          ),
+        ),
+        cancelOnError: true,
+      );
+      await socket.ready;
+
+      final ack = Completer<void>();
+      _ack = ack;
+      _send(<String, Object?>{
+        'type': 'connection_init',
+        'payload': connectionParams,
+      });
+
+      final signal = cancellationSignal(context);
+      final timeout = Completer<Object?>();
+      final timer = Timer(ackTimeout, () {
+        if (!timeout.isCompleted) {
+          timeout.complete(
+            AppFailure.timeout(
+              message: 'GraphQL WebSocket connection_ack timed out',
+            ),
+          );
+        }
+      });
+      final outcome = await Future.any<Object?>([
+        ack.future.then<Object?>((_) => const _Acked()),
+        // The signal only fires when the token is cancelled, so an abort
+        // failure always exists here.
+        signal.cancelled.then<Object?>((_) => context.abortFailure!),
+        timeout.future,
+      ]);
+      timer.cancel();
+      signal.detach();
+      if (outcome is AppFailure) {
+        _ack = null;
+        await _disconnect();
+        return Err(outcome);
+      }
+      _acked = true;
+      _reconnectAttempts = 0;
+      return const Ok<void, AppFailure>(null);
+    } catch (error, stackTrace) {
+      await _disconnect();
+      return Err(GraphqlFailureMapper.fromException(error, stackTrace));
+    }
+  }
+
+  void _handleMessage(dynamic raw) {
+    if (raw is! String) return;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } on FormatException {
+      return;
+    }
+    if (decoded is! Map) return;
+    final message = decoded.map(
+      (key, value) => MapEntry(key.toString(), value),
+    );
+    final type = message['type'];
+    final rawId = message['id'];
+    final id = rawId?.toString();
+    switch (type) {
+      case 'connection_ack':
+        _acked = true;
+        final ack = _ack;
+        _ack = null;
+        if (ack != null && !ack.isCompleted) ack.complete();
+      case 'ping':
+        _send(<String, Object?>{'type': 'pong'});
+      case 'pong':
+        break;
+      case 'connection_error':
+        final ack = _ack;
+        _ack = null;
+        if (ack != null && !ack.isCompleted) {
+          ack.completeError(
+            GraphqlFailureMapper.fromGraphqlErrors(
+              _errorsOf(message['payload']),
+            ),
+          );
+        }
+      case 'next':
+        if (id == null) return;
+        final wire = _wireOf(message['payload']);
+        if (wire case Err<GraphqlWireResponse, AppFailure>(:final failure)) {
+          _failOperation(id, failure);
+          return;
+        }
+        final response = (wire as Ok<GraphqlWireResponse, AppFailure>).value;
+        final unary = _unary.remove(id);
+        if (unary != null) {
+          if (!unary.isCompleted) unary.complete(Ok(response));
+          return;
+        }
+        _active[id]?.controller.add(Ok(response));
+      case 'error':
+        if (id == null) return;
+        _failOperation(
+          id,
+          GraphqlFailureMapper.fromGraphqlErrors(_errorsOf(message['payload'])),
+        );
+      case 'complete':
+        if (id == null) return;
+        final unary = _unary.remove(id);
+        if (unary != null && !unary.isCompleted) {
+          unary.complete(
+            Err(
+              AppFailure.unexpected(
+                message: 'GraphQL operation completed without a data payload',
+              ),
+            ),
+          );
+        }
+        final active = _active.remove(id);
+        if (active != null) unawaited(active.controller.close());
+    }
+  }
+
+  Result<GraphqlWireResponse, AppFailure> _wireOf(Object? payload) {
+    try {
+      return Ok(GraphqlWireResponse.fromJson(payload));
+    } on FormatException catch (error) {
+      return Err(
+        AppFailure.network(
+          message: error.message,
+          reason: NetworkFailureReason.protocol,
+        ),
+      );
+    }
+  }
+
+  void _failOperation(String id, AppFailure failure) {
+    final unary = _unary.remove(id);
+    if (unary != null && !unary.isCompleted) {
+      unary.complete(Err(failure));
+      return;
+    }
+    final active = _active.remove(id);
+    if (active != null) {
+      active.controller.add(Err(failure));
+      unawaited(active.controller.close());
+    }
+  }
+
+  List<GraphqlError> _errorsOf(Object? payload) {
+    if (payload is List) return payload.map(GraphqlError.fromJson).toList();
+    if (payload is Map && payload['errors'] is List) {
+      return (payload['errors'] as List).map(GraphqlError.fromJson).toList();
+    }
+    return const <GraphqlError>[];
+  }
+
+  void _send(Map<String, Object?> message) {
+    final socket = _socket;
+    if (_closed || socket == null) return;
+    try {
+      socket.send(jsonEncode(message));
+    } on StateError {
+      // The sink closed between the state check and the write; the socket
+      // loss handler already owns the pending state.
+    }
+  }
+
+  void _handleSocketLoss(AppFailure failure) {
+    _socket = null;
+    _socketSubscription = null;
+    _acked = false;
+    final ack = _ack;
+    _ack = null;
+    if (ack != null && !ack.isCompleted) ack.completeError(failure);
+    final pending = _unary.values.toList(growable: false);
+    _unary.clear();
+    for (final completer in pending) {
+      if (!completer.isCompleted) completer.complete(Err(failure));
+    }
+    if (_closed || _active.isEmpty) return;
+    unawaited(_reconnect());
+  }
+
+  Future<void> _reconnect() async {
+    while (!_closed &&
+        _active.isNotEmpty &&
+        _reconnectAttempts < maxReconnectAttempts) {
+      _reconnectAttempts++;
+      await clock.sleep(reconnectBackoff * _reconnectAttempts);
+      if (_closed || _active.isEmpty) return;
+      final context = _active.values.first.context;
+      final connected = await _ensureConnected(context);
+      if (connected.isOk) {
+        _reconnectAttempts = 0;
+        for (final active in _active.values) {
+          _send(<String, Object?>{
+            'id': active.id,
+            'type': 'subscribe',
+            'payload': active.request.toJson(),
+          });
+        }
+        return;
+      }
+    }
+    if (_active.isEmpty) return;
+    final failure = AppFailure.network(
+      message: 'GraphQL WebSocket reconnect attempts exhausted',
+      reason: NetworkFailureReason.reset,
+    );
+    final active = _active.values.toList(growable: false);
+    _active.clear();
+    for (final subscription in active) {
+      subscription.controller.add(Err(failure));
+      unawaited(subscription.controller.close());
+    }
+  }
+
+  Future<void> _disconnect() async {
+    final subscription = _socketSubscription;
+    _socketSubscription = null;
+    await subscription?.cancel();
+    final socket = _socket;
+    _socket = null;
+    _acked = false;
+    try {
+      await socket?.close();
+    } catch (_) {
+      // Teardown is not a decision: a socket already gone is still released.
+    }
+  }
+}
+
+/// The marker a successful `connection_ack` race completes with.
+final class _Acked {
+  const _Acked();
+}
+
+final class _ActiveSubscription {
+  _ActiveSubscription({
+    required this.id,
+    required this.request,
+    required this.context,
+    required this.controller,
+  });
+
+  final String id;
+  final GraphqlRequest request;
+  final ZfaContext context;
+  final StreamController<Result<GraphqlWireResponse, AppFailure>> controller;
+}

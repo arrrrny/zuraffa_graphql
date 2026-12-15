@@ -1,3 +1,7 @@
 .dart_tool/
 build/
 *.iml
+
+# local gate output
+coverage/
+mutation-out/

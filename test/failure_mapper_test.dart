@@ -1,0 +1,221 @@
+import 'dart:async';
+
+import 'package:test/test.dart';
+import 'package:zuraffa_core/zuraffa_core.dart';
+import 'package:zuraffa_graphql/zuraffa_graphql.dart';
+
+void main() {
+  group('GraphqlFailureMapper.fromHttpStatus', () {
+    final requestUri = Uri.parse('https://api.example.com/graphql');
+
+    test('401 is unauthenticated', () {
+      final failure = GraphqlFailureMapper.fromHttpStatus(401, message: 'no');
+      expect(failure, isA<UnauthenticatedFailure>());
+      final typed = failure as UnauthenticatedFailure;
+      expect(typed.provider, 'graphql');
+      expect(typed.renewalHint, isNotNull);
+      expect(typed.message, 'no');
+      expect(typed.isRetryable, isFalse);
+    });
+
+    test('403 is policy denied', () {
+      expect(
+        GraphqlFailureMapper.fromHttpStatus(
+          403,
+          errors: <GraphqlError>[
+            const GraphqlError(
+              message: 'denied',
+              extensions: <String, Object?>{'code': 'FORBIDDEN'},
+            ),
+          ],
+        ),
+        isA<PolicyDeniedFailure>(),
+      );
+    });
+
+    test('404 is not found', () {
+      expect(GraphqlFailureMapper.fromHttpStatus(404), isA<NotFoundFailure>());
+    });
+
+    test('408 is a timeout', () {
+      expect(GraphqlFailureMapper.fromHttpStatus(408), isA<TimeoutFailure>());
+    });
+
+    test('409 is a conflict', () {
+      expect(GraphqlFailureMapper.fromHttpStatus(409), isA<ConflictFailure>());
+    });
+
+    test('429 is a rate limit carrying Retry-After seconds', () {
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        429,
+        headers: <String, String>{'retry-after': '7'},
+        requestUri: requestUri,
+      );
+      expect(failure, isA<RateLimitFailure>());
+      final typed = failure as RateLimitFailure;
+      expect(typed.retryAfter, const Duration(seconds: 7));
+      expect(typed.scope, 'api.example.com');
+      expect(typed.isRetryable, isTrue);
+    });
+
+    test('429 parses an HTTP-date Retry-After', () {
+      final at = DateTime.now().toUtc().add(const Duration(seconds: 30));
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        429,
+        headers: <String, String>{'retry-after': at.toIso8601String()},
+      ) as RateLimitFailure;
+      expect(failure.retryAfter, isNotNull);
+      expect(failure.retryAfter!.inSeconds, greaterThanOrEqualTo(28));
+    });
+
+    test('a Retry-After in the past clamps to zero', () {
+      final at = DateTime.now().toUtc().subtract(const Duration(days: 1));
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        429,
+        headers: <String, String>{'retry-after': at.toIso8601String()},
+      ) as RateLimitFailure;
+      expect(failure.retryAfter, Duration.zero);
+    });
+
+    test('an unparseable Retry-After is null', () {
+      expect(GraphqlFailureMapper.retryAfter(<String, String>{}), isNull);
+      expect(
+        GraphqlFailureMapper.retryAfter(<String, String>{
+          'retry-after': 'soon',
+        }),
+        isNull,
+      );
+    });
+
+    test('5xx is a retryable network failure with the status attached', () {
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        503,
+        requestUri: requestUri,
+        errors: <GraphqlError>[
+          const GraphqlError(
+            message: 'down',
+            extensions: <String, Object?>{'code': 'MAINTENANCE'},
+          ),
+        ],
+      ) as NetworkFailure;
+      expect(failure.statusCode, 503);
+      expect(failure.requestUri, requestUri);
+      expect(failure.reason, NetworkFailureReason.protocol);
+      expect(failure.vendorCode, 'MAINTENANCE');
+      expect(failure.isRetryable, isTrue);
+      expect(failure.message, contains('down'));
+    });
+
+    test('any other status is a network failure', () {
+      final failure =
+          GraphqlFailureMapper.fromHttpStatus(400) as NetworkFailure;
+      expect(failure.statusCode, 400);
+      expect(failure.message, 'GraphQL request failed');
+    });
+
+    test('a graphql message is folded into the detail', () {
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        500,
+        message: 'oops',
+        errors: <GraphqlError>[const GraphqlError(message: 'inner')],
+      ) as NetworkFailure;
+      expect(failure.message, 'oops (inner)');
+    });
+  });
+
+  group('GraphqlFailureMapper.fromGraphqlErrors', () {
+    test('maps every recognized code', () {
+      final cases = <String, Matcher>{
+        'UNAUTHENTICATED': isA<UnauthenticatedFailure>(),
+        'FORBIDDEN': isA<PolicyDeniedFailure>(),
+        'PERMISSION_DENIED': isA<PolicyDeniedFailure>(),
+        'POLICY_DENIED': isA<PolicyDeniedFailure>(),
+        'NOT_FOUND': isA<NotFoundFailure>(),
+        'CONFLICT': isA<ConflictFailure>(),
+        'RATE_LIMITED': isA<RateLimitFailure>(),
+        'TOO_MANY_REQUESTS': isA<RateLimitFailure>(),
+        'TIMEOUT': isA<TimeoutFailure>(),
+        'INTERNAL_SERVER_ERROR': isA<NetworkFailure>(),
+        'BAD_GATEWAY': isA<NetworkFailure>(),
+        'SERVICE_UNAVAILABLE': isA<NetworkFailure>(),
+      };
+      for (final entry in cases.entries) {
+        final failure = GraphqlFailureMapper.fromGraphqlErrors(<GraphqlError>[
+          GraphqlError(
+            message: 'm',
+            extensions: <String, Object?>{'code': entry.key},
+          ),
+        ]);
+        expect(failure, entry.value, reason: entry.key);
+        expect(failure.code, entry.key);
+      }
+    });
+
+    test('an unknown code falls back to a protocol network failure', () {
+      final failure = GraphqlFailureMapper.fromGraphqlErrors(<GraphqlError>[
+        const GraphqlError(
+          message: 'weird',
+          extensions: <String, Object?>{'code': 'WEIRD'},
+        ),
+      ], statusCode: 200) as NetworkFailure;
+      expect(failure.reason, NetworkFailureReason.protocol);
+      expect(failure.vendorCode, 'WEIRD');
+      expect(failure.statusCode, 200);
+      expect(failure.message, 'weird');
+    });
+
+    test('an empty list still names the failure', () {
+      final failure = GraphqlFailureMapper.fromGraphqlErrors(
+        const <GraphqlError>[],
+      ) as NetworkFailure;
+      expect(failure.message, 'GraphQL request failed');
+      expect(failure.vendorCode, isNull);
+    });
+
+    test('joins every error message', () {
+      final failure = GraphqlFailureMapper.fromGraphqlErrors(
+        const <GraphqlError>[
+          GraphqlError(message: 'one'),
+          GraphqlError(message: 'two'),
+        ],
+      );
+      expect(failure.message, 'one; two');
+    });
+
+    test('the first recognized code wins over earlier unknown ones', () {
+      final failure = GraphqlFailureMapper.fromGraphqlErrors(
+        const <GraphqlError>[
+          GraphqlError(
+            message: 'a',
+            extensions: <String, Object?>{'code': 'X'},
+          ),
+          GraphqlError(
+            message: 'b',
+            extensions: <String, Object?>{'code': 'NOT_FOUND'},
+          ),
+        ],
+      );
+      expect(failure, isA<NotFoundFailure>());
+    });
+  });
+
+  group('GraphqlFailureMapper.fromException', () {
+    test('normalizes a timeout', () {
+      expect(
+        GraphqlFailureMapper.fromException(TimeoutException('slow')),
+        isA<TimeoutFailure>(),
+      );
+    });
+
+    test('normalizes an unknown error', () {
+      final failure = GraphqlFailureMapper.fromException(StateError('bad'));
+      expect(failure, isA<UnexpectedFailure>());
+      expect(failure.message, contains('bad'));
+    });
+
+    test('passes an AppFailure through unchanged', () {
+      const original = CancelledFailure(message: 'stop');
+      expect(GraphqlFailureMapper.fromException(original), same(original));
+    });
+  });
+}

@@ -1,3 +1,18 @@
+## Unreleased - Zuraffa v8 protocol driver rewrite
+
+`zuraffa_graphql` is now a hand-written Layer 1.5 GraphQL **protocol driver** over `zuraffa_core`, replacing the v7 codegen surface (issue #11).
+
+- **Runtime dependency floor** -- `graphql_plus`, `gql`, `code_builder`, `dart_style`, `args` and `path` are gone, along with the duplicated `zuraffa_codegen` GraphQL generators. Runtime deps: `zuraffa_core`, `zorphy_annotation`, `http`, `web_socket_channel`, `meta`.
+- **Typed operations** -- `GraphqlOperation<TVariables, TData>` carries a pre-printed document (no runtime `gql()` parsing), an optional variable encoder and a `ZorphyBoundaryResult` data decoder.
+- **Transports** -- `HttpGraphqlTransport` (in-flight abort from `ZfaContext` cancellation/deadline, response headers/status/extensions kept, APQ, multipart uploads) and `WsGraphqlTransport` (`graphql-transport-ws`: init/ack, ping/pong, subscriptions, reconnect with `ZfaClock` backoff and re-subscribe, clean `complete` on cancel).
+- **Interceptor chain** -- `GraphqlInterceptor` layers over the kernel's `ZfaMiddleware`, with auth-token rotation, dynamic headers, idempotent-only retry and telemetry. Kernel layers such as `RetryMiddleware` and `TelemetryMiddleware` compose in the same chain; `CircuitBreakerMiddleware`, `ZfaMarketContext`, `SecureCredentialService` and `ZfaFlightRecorder` plug in the same way as `zuraffa_core` publishes them.
+- **Typed failures** -- HTTP 401/403/404/408/409/429/5xx and GraphQL `extensions.code` map onto the kernel `AppFailure` union.
+- **Sync** -- `GraphqlSyncTransport` implements the kernel `ZfaSyncTransport` over a typed pull/push operation pair.
+- **Testing** -- `package:zuraffa_graphql/testing.dart` ships `FakeGraphqlPort` and `RecordingGraphqlPort`.
+- **Gates** -- strict `analysis_options.yaml`, an `api.txt` snapshot, and CI jobs for security, 100% line coverage and a sharded 100% mutation gate.
+
+## 8.0.0-dev.33 - 2026-12-12
+
 ## 8.0.0-dev.33 - 2026-12-12
 
 Zuraffa v8 migration (issue #7): the package now builds on the `zuraffa_core: ^8.0.0-dev.34` kernel with zero `package:zuraffa` and zero `get_it`/`provider`.
@@ -69,4 +84,3 @@ Mono-version fleet alignment to 7.3.2: outbound send port lands in zuraffa_inten
 - Publish shape for independent releases: hosted `zuraffa: ^7.0.0`
   constraint with a local-sibling `dependency_overrides` entry for
   development.
-

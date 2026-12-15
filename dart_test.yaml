@@ -1,0 +1,3 @@
+# The fleet-wide test concurrency cap: this host also runs the forklift pool,
+# and one un-capped suite fan starved it once (arrrrny/forklift#176).
+concurrency: 2

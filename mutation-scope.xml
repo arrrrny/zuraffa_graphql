@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  mutation-scope.xml - the mutation gate's scope for zuraffa_graphql.
+
+  Every hand-written source in lib/ is in scope: this is a protocol driver
+  whose whole value is the behavior of its branches, so a mutant that survives
+  is an untested decision, not a style nit. The two barrels (lib/
+  zuraffa_graphql.dart and lib/testing.dart) are not listed: they declare no
+  behavior of their own, they re-export files that are.
+
+  The command is the package's own suite, capped at two concurrent suites per
+  the fleet rule (one un-capped fan starved a shared host, arrrrny/forklift#176).
+-->
+<mutations version="1.2">
+  <files>
+    <file>lib/src/cancellation.dart</file>
+    <file>lib/src/failure/graphql_failure_mapper.dart</file>
+    <file>lib/src/interceptor/graphql_interceptors.dart</file>
+    <file>lib/src/module/graphql_module.dart</file>
+    <file>lib/src/operation/graphql_operation.dart</file>
+    <file>lib/src/port/graphql_client.dart</file>
+    <file>lib/src/port/graphql_port.dart</file>
+    <file>lib/src/sync/graphql_sync_transport.dart</file>
+    <file>lib/src/transport/graphql_transport.dart</file>
+    <file>lib/src/transport/http_graphql_transport.dart</file>
+    <file>lib/src/transport/persisted_query.dart</file>
+    <file>lib/src/transport/ws_graphql_transport.dart</file>
+    <file>lib/src/wire/graphql_error.dart</file>
+    <file>lib/src/wire/graphql_request.dart</file>
+    <file>lib/src/wire/graphql_response.dart</file>
+    <file>lib/src/wire/graphql_upload.dart</file>
+  </files>
+  <commands>
+    <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2</command>
+  </commands>
+</mutations>
