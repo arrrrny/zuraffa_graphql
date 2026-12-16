@@ -5,3 +5,4 @@ build/
 # local gate output
 coverage/
 mutation-out/
+.zread/
