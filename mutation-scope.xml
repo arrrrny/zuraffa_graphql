@@ -45,6 +45,38 @@
       survivor.
     -->
     <regex pattern="int get hashCode => Object\.hash\(line, column\);"/>
+    <!--
+      Equivalent mutant (issue #13): `builtin.function.removeVoidCall1`
+      drops `unawaited(controller.close())` in subscribe's
+      cancelled-during-handshake branch. `cancelled` is only set by
+      onCancel, so the listener is already gone; the branch returns before
+      the active entry is registered, fail() returns early on `cancelled`,
+      and onCancel never adds. Closing an already-cancelled controller is
+      resource cleanup with no observable event, state or ordering.
+    -->
+    <regex pattern="if \(cancelled\) \{\s*unawaited\(controller\.close\(\)\);"/>
+    <!--
+      Equivalent mutant (issue #13): `builtin.and` turns `_ensureConnected`'s
+      connected fast path `_acked &amp;&amp; _socket != null` into `||`. Its two
+      operands are written together in every reachable state: `_connect` sets
+      the socket before any await and clears it through `_disconnect` (which
+      also clears `_acked`), `_handleSocketLoss` clears both, and the only
+      state that sets `_acked` without a socket is post-`close()`, where
+      send/subscribe/_reconnect all return before reaching this method.
+      A state where the operands differ is therefore unreachable.
+    -->
+    <regex pattern="if \(_acked &amp;&amp; _socket != null\) \{"/>
+    <!--
+      Equivalent mutant (issue #13): `builtin.or` turns
+      `_handleSocketLoss`'s `_closed || _active.isEmpty` early return into
+      `&amp;&amp;`. `close()` sets `_closed` and clears `_active` in one
+      synchronous block, so `_closed` implies `_active.isEmpty`; when the
+      condition is false under `||` (not closed, subscriptions active) it is
+      false under `&amp;&amp;` too. When it is false under `&amp;&amp;` but true
+      under `||`, the fall-through reaches `_reconnect`, whose own guard and
+      empty-active return make it a no-op.
+    -->
+    <regex pattern="if \(_closed \|\| _active\.isEmpty\) return;"/>
   </exclude>
   <commands>
     <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2</command>
