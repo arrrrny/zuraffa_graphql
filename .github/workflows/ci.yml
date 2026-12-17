@@ -67,4 +67,9 @@ jobs:
       - name: Resolve dependencies
         run: dart pub get
       - name: Mutation gate (shard ${{ matrix.shard }}/4)
-        run: ./scripts/mutation_gate.sh --run --shard ${{ matrix.shard }}/4 --out mutation-out/shard-${{ matrix.shard }}
+        # `--run` is not a flag: in zuraffa_mutation_gate >= 0.11 it is an
+        # option taking a config path, so `--run --shard N/4` fed the literal
+        # string `--shard` to mutation_test. A bare sweep (no --report) of the
+        # shard slice is what the gate wants; --weights keeps the slices
+        # balanced by mutant mass.
+        run: ./scripts/mutation_gate.sh --shard ${{ matrix.shard }}/4 --out mutation-out/shard-${{ matrix.shard }} --weights mutation-weights.txt
