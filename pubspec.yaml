@@ -19,7 +19,7 @@ dependencies:
   zuraffa_core: ^8.0.0-dev.45
 
 dev_dependencies:
-  analyzer: ^14.7.0
+  analyzer: ^14.8.0
   coverage: ^1.16.2
   lints: ^6.1.0
   mutation_test: ^1.8.1
