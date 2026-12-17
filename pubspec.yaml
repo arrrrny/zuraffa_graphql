@@ -15,7 +15,7 @@ dependencies:
   http: ^1.7.0
   meta: ^1.19.0
   web_socket_channel: ^3.0.3
-  zorphy_annotation: ^3.9.5
+  zorphy_annotation: ^3.9.6
   zuraffa_core: ^8.0.0-dev.45
 
 dev_dependencies:
