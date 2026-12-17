@@ -991,18 +991,36 @@ void main() {
         connector: (_) => socket,
       );
       final events = <Result<GraphqlWireResponse, AppFailure>>[];
+      // The deadline timer is a real timer, so the test waits for the timer
+      // itself instead of racing a fixed sleep against it: the branch under
+      // test only runs when the timer fires after the controller is closed.
+      final deadlineFired = Completer<void>();
+      final zone = Zone.current.fork(
+        specification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, callback) =>
+              parent.createTimer(zone, duration, () {
+                if (duration < const Duration(seconds: 1) &&
+                    !deadlineFired.isCompleted) {
+                  deadlineFired.complete();
+                }
+                callback();
+              }),
+        ),
+      );
       // ignore: cancel_subscriptions
-      final subscription = transport
-          .subscribe(
-            const GraphqlRequest(
-              document: 'subscription { tick }',
-              kind: GraphqlOperationKind.subscription,
-            ),
-            context: ZfaContext.root(
-              deadline: DateTime.now().add(const Duration(milliseconds: 500)),
-            ),
-          )
-          .listen(events.add);
+      final subscription = zone.run(
+        () => transport
+            .subscribe(
+              const GraphqlRequest(
+                document: 'subscription { tick }',
+                kind: GraphqlOperationKind.subscription,
+              ),
+              context: ZfaContext.root(
+                deadline: DateTime.now().add(const Duration(milliseconds: 500)),
+              ),
+            )
+            .listen(events.add),
+      );
       await settle();
       socket.emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
       await settle();
@@ -1012,7 +1030,7 @@ void main() {
       // closed controller.
       subscription.pause();
       await transport.close();
-      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await deadlineFired.future.timeout(const Duration(seconds: 10));
       subscription.resume();
       await subscription.cancel();
       expect(events, isEmpty);
