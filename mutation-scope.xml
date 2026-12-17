@@ -30,6 +30,22 @@
     <file>lib/src/wire/graphql_response.dart</file>
     <file>lib/src/wire/graphql_upload.dart</file>
   </files>
+  <exclude>
+    <!--
+      Unobservable mutant (issue #13): the `builtin.function.arg2` mutator
+      swaps the two arguments of `Object.hash(line, column)` in
+      GraphqlSourceLocation.hashCode. The swap keeps the hashCode contract
+      intact - equal locations still hash equally (both arguments are hashed
+      either way) - and only changes the numeric hash values, which no
+      documented behavior may depend on; no conforming consumer can tell the
+      two apart. Both fields stay pinned by the equality tests in
+      wire_test.dart ('locations are value objects': same value -> equal,
+      differing column -> not equal), so the exclusion masks no untested
+      decision. Excluded with this proof rather than left as a permanent
+      survivor.
+    -->
+    <regex pattern="int get hashCode => Object\.hash\(line, column\);"/>
+  </exclude>
   <commands>
     <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2</command>
   </commands>
