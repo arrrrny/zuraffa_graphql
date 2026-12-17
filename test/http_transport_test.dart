@@ -159,6 +159,42 @@ void main() {
       await transport.close();
     });
 
+    test('a 3xx status is an HTTP failure, never a decoded body', () async {
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: _FakeHttpClient(
+          (request) async => _jsonResponse(<String, Object?>{
+            'data': <String, Object?>{'x': 1},
+          }, status: 300),
+        ),
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      final failure = result.errorOrNull! as NetworkFailure;
+      expect(failure.statusCode, 300);
+      await transport.close();
+    });
+
+    test('an informational 1xx status is an HTTP failure', () async {
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: _FakeHttpClient(
+          (request) async => _jsonResponse(<String, Object?>{
+            'data': <String, Object?>{'x': 1},
+          }, status: 199),
+        ),
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      final failure = result.errorOrNull! as NetworkFailure;
+      expect(failure.statusCode, 199);
+      await transport.close();
+    });
+
     test('a client exception is normalized', () async {
       final transport = HttpGraphqlTransport(
         endpoint: _endpoint,

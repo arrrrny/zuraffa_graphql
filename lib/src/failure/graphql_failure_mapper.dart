@@ -62,7 +62,7 @@ abstract final class GraphqlFailureMapper {
           message: detail,
           statusCode: statusCode,
           requestUri: requestUri,
-          reason: _statusReason(statusCode),
+          reason: NetworkFailureReason.protocol,
           vendorCode: _firstCode(errors),
         );
     }
@@ -157,12 +157,6 @@ abstract final class GraphqlFailureMapper {
       default:
         return null;
     }
-  }
-
-  static NetworkFailureReason _statusReason(int statusCode) {
-    if (statusCode >= 500) return NetworkFailureReason.protocol;
-    if (statusCode == 408) return NetworkFailureReason.connect;
-    return NetworkFailureReason.protocol;
   }
 
   static String _detail(String? message, List<GraphqlError> errors) {

@@ -30,6 +30,61 @@
     <file>lib/src/wire/graphql_response.dart</file>
     <file>lib/src/wire/graphql_upload.dart</file>
   </files>
+  <exclude>
+    <!--
+      Unobservable mutant (issue #13): the `builtin.function.arg2` mutator
+      swaps the two arguments of `Object.hash(line, column)` in
+      GraphqlSourceLocation.hashCode. The swap keeps the hashCode contract
+      intact - equal locations still hash equally (both arguments are hashed
+      either way) - and only changes the numeric hash values, which no
+      documented behavior may depend on; no conforming consumer can tell the
+      two apart. Both fields stay pinned by the equality tests in
+      wire_test.dart ('locations are value objects': same value -> equal,
+      differing column -> not equal), so the exclusion masks no untested
+      decision. Excluded with this proof rather than left as a permanent
+      survivor.
+
+      The pattern is the smallest prefix that still covers the mutant: the
+      mutator's span starts at the whitespace before `Object`, so a range that
+      starts at the statement start masks it. It ends at `hash` - before the
+      argument list - so the `builtin.if.end` span, which runs from the `&&`
+      in `==` to the `)` of `Object.hash(...)`, is outside the range.
+    -->
+    <regex pattern="int get hashCode => Object\.hash"/>
+    <!--
+      Equivalent mutant (issue #13): `builtin.function.removeVoidCall1`
+      drops `unawaited(controller.close())` in subscribe's
+      cancelled-during-handshake branch. `cancelled` is only set by
+      onCancel, so the listener is already gone; the branch returns before
+      the active entry is registered, fail() returns early on `cancelled`,
+      and onCancel never adds. Closing an already-cancelled controller is
+      resource cleanup with no observable event, state or ordering.
+
+      The lookbehind anchors the pattern to this branch only - the bare call
+      text appears five times in the file, and a range over every occurrence
+      would mask four more mutants. The range ends past the statement's
+      newline: the mutator's span is the call plus its surrounding whitespace,
+      so both of its ends must fall strictly inside.
+    -->
+    <regex pattern="(?&lt;=if \(cancelled\) \{\n          )unawaited\(controller\.close\(\)\);\n"/>
+    <!--
+      Equivalent mutant (issue #13): `builtin.or` turns
+      `_handleSocketLoss`'s `_closed || _active.isEmpty` early return into
+      `&amp;&amp;`. `close()` sets `_closed` and clears `_active` in one
+      synchronous block, so `_closed` implies `_active.isEmpty`; when the
+      condition is false under `||` (not closed, subscriptions active) it is
+      false under `&amp;&amp;` too. When it is false under `&amp;&amp;` but true
+      under `||`, the fall-through reaches `_reconnect`, whose own guard and
+      empty-active return make it a no-op.
+
+      The pattern is the first `|` of that `||` - the smallest span that still
+      covers the mutant. Positionally inseparable from a neighbor: the
+      `builtin.or` span is exactly the `||` literal, so its start is also
+      `builtin.if.end`'s start; any range covering it masks that one mutant
+      too. Covering the other end would instead mask `builtin.if.start`.
+    -->
+    <regex pattern="(?&lt;=_closed )\|(?=\| _active\.isEmpty)"/>
+  </exclude>
   <commands>
     <command group="test" expected-return="0" working-directory="." timeout="900">dart test -j 2</command>
   </commands>

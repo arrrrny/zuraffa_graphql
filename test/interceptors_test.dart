@@ -254,10 +254,24 @@ void main() {
       expect(clock.elapsed, const Duration(milliseconds: 50));
     });
 
+    test('defaults are three attempts with a 200ms backoff', () {
+      final interceptor = IdempotentRetryInterceptor();
+      expect(interceptor.maxAttempts, 3);
+      expect(interceptor.backoff, const Duration(milliseconds: 200));
+    });
+
     test('rejects a non-positive attempt budget', () {
       expect(
         () => IdempotentRetryInterceptor(maxAttempts: 0),
-        throwsArgumentError,
+        throwsA(
+          isA<ArgumentError>()
+              .having((error) => error.name, 'name', 'maxAttempts')
+              .having(
+                (error) => error.message,
+                'message',
+                'must allow at least one attempt',
+              ),
+        ),
       );
     });
 
