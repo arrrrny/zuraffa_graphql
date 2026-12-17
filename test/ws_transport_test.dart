@@ -107,6 +107,49 @@ void main() {
       await transport.close();
     });
 
+    test(
+      'a call during the handshake joins it instead of racing the ack',
+      () async {
+        final socket = FakeGraphqlSocket();
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) => socket,
+        );
+        final first = transport.send(
+          const GraphqlRequest(document: 'query { a }'),
+          context: ZfaContext.root(),
+        );
+        await settle();
+        // The socket exists but is not acked yet: the fast path must require
+        // BOTH operands, so this call waits on the in-flight handshake.
+        final second = transport.send(
+          const GraphqlRequest(document: 'query { b }'),
+          context: ZfaContext.root(),
+        );
+        await settle();
+        expect(socket.ofType('subscribe'), isEmpty);
+        socket.emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+        await settle();
+        final ids = socket
+            .ofType('subscribe')
+            .map((message) => message['id'])
+            .toList();
+        expect(ids, hasLength(2));
+        for (final id in ids) {
+          socket.emit(
+            jsonEncode(<String, Object?>{
+              'id': id,
+              'type': 'next',
+              'payload': <String, Object?>{'data': <String, Object?>{}},
+            }),
+          );
+        }
+        expect((await first).isOk, isTrue);
+        expect((await second).isOk, isTrue);
+        await transport.close();
+      },
+    );
+
     test('answers ping with pong', () async {
       final socket = FakeGraphqlSocket();
       final transport = WsGraphqlTransport(

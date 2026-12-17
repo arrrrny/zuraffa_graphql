@@ -56,17 +56,6 @@
     -->
     <regex pattern="if \(cancelled\) \{\s*unawaited\(controller\.close\(\)\);"/>
     <!--
-      Equivalent mutant (issue #13): `builtin.and` turns `_ensureConnected`'s
-      connected fast path `_acked &amp;&amp; _socket != null` into `||`. Its two
-      operands are written together in every reachable state: `_connect` sets
-      the socket before any await and clears it through `_disconnect` (which
-      also clears `_acked`), `_handleSocketLoss` clears both, and the only
-      state that sets `_acked` without a socket is post-`close()`, where
-      send/subscribe/_reconnect all return before reaching this method.
-      A state where the operands differ is therefore unreachable.
-    -->
-    <regex pattern="if \(_acked &amp;&amp; _socket != null\) \{"/>
-    <!--
       Equivalent mutant (issue #13): `builtin.or` turns
       `_handleSocketLoss`'s `_closed || _active.isEmpty` early return into
       `&amp;&amp;`. `close()` sets `_closed` and clears `_active` in one
