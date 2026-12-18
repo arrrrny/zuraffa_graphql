@@ -16,7 +16,7 @@ dependencies:
   meta: ^1.19.0
   web_socket_channel: ^3.0.3
   zorphy_annotation: ^3.9.6
-  zuraffa_core: ^8.0.0-dev.45
+  zuraffa_core: ^8.0.0-dev.51
 
 dev_dependencies:
   analyzer: ^14.8.0
@@ -24,7 +24,7 @@ dev_dependencies:
   lints: ^6.1.0
   mutation_test: ^1.8.1
   test: ^1.33.0
-  zuraffa_mutation_gate: ^0.11.1
+  zuraffa_mutation_gate: ^0.12.2
 
 # Fleet dev policy: xml pinned to the latest release; sibling fleet
 # checkouts resolve not-yet-published constraints locally.
