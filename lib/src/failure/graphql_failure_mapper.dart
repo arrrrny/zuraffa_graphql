@@ -65,7 +65,15 @@ abstract final class GraphqlFailureMapper {
           message: detail,
           statusCode: statusCode,
         );
-        if (refined != null) return refined;
+        if (refined != null) {
+          if (refined is RateLimitFailure) {
+            return refined.copyWith(
+              retryAfter: retryAfter(headers),
+              scope: requestUri?.host,
+            );
+          }
+          return refined;
+        }
         if (statusCode >= 400 && statusCode < 500) {
           return AppFailure.unexpected(
             message: detail,

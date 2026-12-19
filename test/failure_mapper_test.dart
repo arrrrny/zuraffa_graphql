@@ -185,6 +185,23 @@ void main() {
       expect(failure.retryAfter, Duration.zero);
     });
 
+    test('a refined rate limit keeps Retry-After and scope', () {
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        400,
+        headers: <String, String>{'retry-after': '7'},
+        requestUri: requestUri,
+        errors: <GraphqlError>[
+          const GraphqlError(
+            message: 'slow down',
+            extensions: <String, Object?>{'code': 'RATE_LIMITED'},
+          ),
+        ],
+      ) as RateLimitFailure;
+      expect(failure.retryAfter, const Duration(seconds: 7));
+      expect(failure.scope, 'api.example.com');
+      expect(failure.code, 'RATE_LIMITED');
+    });
+
     test('an unparseable Retry-After is null', () {
       expect(GraphqlFailureMapper.retryAfter(<String, String>{}), isNull);
       expect(
@@ -266,6 +283,34 @@ void main() {
       );
       expect(failure, isA<PolicyDeniedFailure>());
       expect(failure.isRetryable, isFalse);
+    });
+
+    test('a 500 carrying UNAUTHENTICATED is not retryable', () {
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        500,
+        errors: <GraphqlError>[
+          const GraphqlError(
+            message: 'who',
+            extensions: <String, Object?>{'code': 'UNAUTHENTICATED'},
+          ),
+        ],
+      );
+      expect(failure, isA<UnauthenticatedFailure>());
+      expect(failure.isRetryable, isFalse);
+    });
+
+    test('a 400 carrying INTERNAL_SERVER_ERROR stays retryable', () {
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        400,
+        errors: <GraphqlError>[
+          const GraphqlError(
+            message: 'boom',
+            extensions: <String, Object?>{'code': 'INTERNAL_SERVER_ERROR'},
+          ),
+        ],
+      ) as NetworkFailure;
+      expect(failure.isRetryable, isTrue);
+      expect(failure.statusCode, 400);
     });
 
     test('client validation codes are not retryable', () {
