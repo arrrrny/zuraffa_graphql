@@ -120,6 +120,8 @@ final class WsGraphqlTransport implements GraphqlTransport {
   bool _closed = false;
   int _nextId = 0;
   int _reconnectAttempts = 0;
+  bool _reconnecting = false;
+  bool _reconnectPending = false;
   final Map<String, _ActiveSubscription> _active =
       <String, _ActiveSubscription>{};
   final Map<String, Completer<Result<GraphqlWireResponse, AppFailure>>> _unary =
@@ -240,10 +242,12 @@ final class WsGraphqlTransport implements GraphqlTransport {
     controller = StreamController<Result<GraphqlWireResponse, AppFailure>>(
       onListen: () async {
         if (_closed) {
-          controller.add(
-            Err(AppFailure.unexpected(message: 'WsGraphqlTransport is closed')),
-          );
-          unawaited(controller.close());
+          fail(AppFailure.unexpected(message: 'WsGraphqlTransport is closed'));
+          return;
+        }
+        final abort = context.abortFailure;
+        if (abort != null) {
+          fail(abort);
           return;
         }
         final connected = await _ensureConnected(context);
@@ -255,15 +259,18 @@ final class WsGraphqlTransport implements GraphqlTransport {
           return;
         }
         if (connected case Err<void, AppFailure>(:final failure)) {
-          controller.add(Err(failure));
-          unawaited(controller.close());
+          fail(failure);
           return;
         }
         if (_closed) {
-          controller.add(
-            Err(AppFailure.unexpected(message: 'WsGraphqlTransport is closed')),
-          );
-          unawaited(controller.close());
+          fail(AppFailure.unexpected(message: 'WsGraphqlTransport is closed'));
+          return;
+        }
+        // The context may have aborted while the handshake was in flight; do
+        // not register an entry or send a frame for an operation nobody owns.
+        final abortAfterConnect = context.abortFailure;
+        if (abortAfterConnect != null) {
+          fail(abortAfterConnect);
           return;
         }
         id = '${_nextId++}';
@@ -555,40 +562,65 @@ final class WsGraphqlTransport implements GraphqlTransport {
   }
 
   Future<void> _reconnect() async {
-    while (!_closed &&
-        _active.isNotEmpty &&
-        _reconnectAttempts < maxReconnectAttempts) {
-      _reconnectAttempts++;
-      await clock.sleep(reconnectBackoff * _reconnectAttempts);
-      if (_closed || _active.isEmpty) return;
-      final context = _active.values.first.context;
-      final connected = await _ensureConnected(context);
-      if (connected.isOk) {
-        _reconnectAttempts = 0;
-        for (final active in _active.values) {
-          _send(<String, Object?>{
-            'id': active.id,
-            'type': 'subscribe',
-            'payload': active.request.toJson(),
-          });
+    // Socket loss while a reconnect attempt is in flight must join the running
+    // loop, not start a parallel one: two loops race on _reconnectAttempts,
+    // _socket and _connecting and exhaust the attempt budget twice as fast.
+    if (_reconnecting) {
+      // A loss arriving while this loop is still finishing its send round
+      // must be recorded: dropping it would leave active subscriptions with
+      // no socket and no loop to reconnect them.
+      _reconnectPending = true;
+      return;
+    }
+    _reconnecting = true;
+    try {
+      while (!_closed &&
+          _active.isNotEmpty &&
+          _reconnectAttempts < maxReconnectAttempts) {
+        _reconnectAttempts++;
+        await clock.sleep(reconnectBackoff * _reconnectAttempts);
+        if (_closed || _active.isEmpty) return;
+        final context = _active.values.first.context;
+        final connected = await _ensureConnected(context);
+        if (connected.isOk) {
+          _reconnectAttempts = 0;
+          // A live handshake supersedes any loss recorded while it was in
+          // flight; the socket check below covers a loss during the sends.
+          _reconnectPending = false;
+          for (final active in _active.values) {
+            _send(<String, Object?>{
+              'id': active.id,
+              'type': 'subscribe',
+              'payload': active.request.toJson(),
+            });
+          }
+          if (_socket != null) return;
+          // The socket died while the re-subscribe frames were written:
+          // looping again is what keeps the active subscriptions alive.
+          continue;
         }
-        return;
+        final abort = context.abortFailure;
+        if (abort != null) {
+          // A cancelled context, an elapsed deadline or an exhausted budget is
+          // a decision, not a transient: another attempt cannot change it.
+          _failActive(abort);
+          return;
+        }
       }
-      final abort = context.abortFailure;
-      if (abort != null) {
-        // A cancelled context, an elapsed deadline or an exhausted budget is
-        // a decision, not a transient: another attempt cannot change it.
-        _failActive(abort);
-        return;
+      if (_active.isEmpty) return;
+      _failActive(
+        AppFailure.network(
+          message: 'GraphQL WebSocket reconnect attempts exhausted',
+          reason: NetworkFailureReason.reset,
+        ),
+      );
+    } finally {
+      _reconnecting = false;
+      if (_reconnectPending) {
+        _reconnectPending = false;
+        if (!_closed && _active.isNotEmpty) unawaited(_reconnect());
       }
     }
-    if (_active.isEmpty) return;
-    _failActive(
-      AppFailure.network(
-        message: 'GraphQL WebSocket reconnect attempts exhausted',
-        reason: NetworkFailureReason.reset,
-      ),
-    );
   }
 
   /// Settles every active subscription with [failure].
