@@ -134,6 +134,88 @@ void main() {
       expect(result.errorOrNull, isA<UnauthenticatedFailure>());
     });
 
+    test('a throwing decoder is normalized to a typed failure', () async {
+      final transport = FakeTransport(
+        sendHandler: (request) async =>
+            const Ok(GraphqlWireResponse(data: <String, Object?>{'name': 'x'})),
+      );
+      final client = GraphqlClient(transport: transport);
+      final result = await client.execute(
+        _operation(decode: (data) => throw StateError('bad decoder')),
+        context: ZfaContext.root(),
+      );
+      final failure = result.errorOrNull!;
+      expect(failure, isA<UnexpectedFailure>());
+      expect(failure.message, contains('bad decoder'));
+    });
+
+    test('a throwing decoder keeps the wire errors', () async {
+      final transport = FakeTransport(
+        sendHandler: (request) async => const Ok(
+          GraphqlWireResponse(
+            data: <String, Object?>{'viewer': null},
+            errors: <GraphqlError>[
+              GraphqlError(
+                message: 'token expired',
+                extensions: <String, Object?>{'code': 'UNAUTHENTICATED'},
+              ),
+            ],
+            statusCode: 401,
+          ),
+        ),
+      );
+      final client = GraphqlClient(transport: transport);
+      final result = await client.execute(
+        _operation(decode: (data) => throw StateError('bad decoder')),
+        context: ZfaContext.root(),
+      );
+      final failure = result.errorOrNull!;
+      expect(failure, isA<UnauthenticatedFailure>());
+      expect(failure.message, contains('token expired'));
+    });
+
+    test('a throwing decoder keeps a non-2xx wire status', () async {
+      final transport = FakeTransport(
+        sendHandler: (request) async => const Ok(
+          GraphqlWireResponse(
+            data: <String, Object?>{'name': 'x'},
+            statusCode: 401,
+          ),
+        ),
+      );
+      final client = GraphqlClient(transport: transport);
+      final result = await client.execute(
+        _operation(decode: (data) => throw StateError('bad decoder')),
+        context: ZfaContext.root(),
+      );
+      final failure = result.errorOrNull!;
+      expect(failure, isA<UnauthenticatedFailure>());
+      expect(failure.message, contains('bad decoder'));
+    });
+
+    test('empty data with errors maps the errors', () async {
+      final transport = FakeTransport(
+        sendHandler: (request) async => const Ok(
+          GraphqlWireResponse(
+            data: <String, Object?>{},
+            errors: <GraphqlError>[
+              GraphqlError(
+                message: 'token expired',
+                extensions: <String, Object?>{'code': 'UNAUTHENTICATED'},
+              ),
+            ],
+            statusCode: 401,
+          ),
+        ),
+      );
+      final client = GraphqlClient(transport: transport);
+      final result = await client.execute(
+        _operation(decode: (data) => const BoundaryOk('fallback')),
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isA<UnauthenticatedFailure>());
+    });
+
     test('an empty response is an UnexpectedFailure', () async {
       final client = GraphqlClient(transport: FakeTransport());
       final result = await client.execute(
@@ -273,6 +355,28 @@ void main() {
           .toList();
       expect(events.single.errorOrNull, isA<UnexpectedFailure>());
       expect(transport.subscribed, isEmpty);
+    });
+
+    test('a throwing decoder becomes a typed Err event', () async {
+      final transport = FakeTransport(
+        subscribeHandler: (request) =>
+            Stream<Result<GraphqlWireResponse, AppFailure>>.value(
+              const Ok(
+                GraphqlWireResponse(data: <String, Object?>{'name': 'a'}),
+              ),
+            ),
+      );
+      final client = GraphqlClient(transport: transport);
+      final events = await client
+          .subscribe(
+            _operation(
+              kind: GraphqlOperationKind.subscription,
+              decode: (data) => throw StateError('bad decoder'),
+            ),
+            context: ZfaContext.root(),
+          )
+          .toList();
+      expect(events.single.errorOrNull, isA<UnexpectedFailure>());
     });
 
     test('a transport error event is preserved', () async {

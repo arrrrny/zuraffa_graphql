@@ -86,8 +86,28 @@ final class GraphqlClient implements GraphqlPort {
     GraphqlWireResponse wire,
   ) {
     final data = wire.data;
-    if (data != null) {
-      final decoded = operation.decodeData(data);
+    final errorOnly = data != null && data.isEmpty && wire.errors.isNotEmpty;
+    if (data != null && !errorOnly) {
+      final ZorphyBoundaryResult<TData> decoded;
+      try {
+        decoded = operation.decodeData(data);
+      } catch (error, stackTrace) {
+        if (wire.errors.isNotEmpty) {
+          return Err(
+            GraphqlFailureMapper.fromGraphqlErrors(
+              wire.errors,
+              statusCode: wire.statusCode,
+            ),
+          );
+        }
+        final status = wire.statusCode;
+        if (status != null && status >= 400) {
+          return Err(
+            GraphqlFailureMapper.fromHttpStatus(status, message: '$error'),
+          );
+        }
+        return Err(GraphqlFailureMapper.fromException(error, stackTrace));
+      }
       switch (decoded) {
         case BoundaryOk<TData>(:final value):
           return Ok(
