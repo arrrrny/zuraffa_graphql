@@ -141,6 +141,8 @@ void main() {
       final failure = result.errorOrNull! as NetworkFailure;
       expect(failure.reason, NetworkFailureReason.protocol);
       expect(failure.message, contains('Malformed GraphQL response'));
+      // The status is kept even when the body cannot be decoded.
+      expect(failure.statusCode, 200);
       await transport.close();
     });
 
@@ -463,6 +465,150 @@ void main() {
       expect(result.isOk, isTrue);
       expect(result.valueOrNull!.hasErrors, isTrue);
       expect(calls, 1);
+      await transport.close();
+    });
+
+    test('retries the document when a 400 carries not-found', () async {
+      final bodies = <Map<String, Object?>>[];
+      final client = _FakeHttpClient((request) async {
+        final body = (jsonDecode((request as http.Request).body) as Map)
+            .cast<String, Object?>();
+        bodies.add(body);
+        if (!body.containsKey('query')) {
+          return _jsonResponse(<String, Object?>{
+            'errors': <Object?>[
+              <String, Object?>{
+                'message': 'PersistedQueryNotFound',
+                'extensions': <String, Object?>{
+                  'code': 'PERSISTED_QUERY_NOT_FOUND',
+                },
+              },
+            ],
+          }, status: 400);
+        }
+        return _jsonResponse(<String, Object?>{
+          'data': <String, Object?>{'ok': true},
+        });
+      });
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+        persistedQueries: true,
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { ok }'),
+        context: ZfaContext.root(),
+      );
+      expect(result.valueOrNull!.data, <String, Object?>{'ok': true});
+      expect(bodies, hasLength(2));
+      expect(bodies[0].containsKey('query'), isFalse);
+      expect(bodies[1]['query'], 'query { ok }');
+      await transport.close();
+    });
+
+    test('retries the document when a 400 carries not-supported', () async {
+      var calls = 0;
+      final client = _FakeHttpClient((request) async {
+        calls++;
+        if (calls == 1) {
+          return _jsonResponse(<String, Object?>{
+            'errors': <Object?>[
+              <String, Object?>{
+                'message': 'unsupported',
+                'extensions': <String, Object?>{
+                  'code': 'PERSISTED_QUERY_NOT_SUPPORTED',
+                },
+              },
+            ],
+          }, status: 400);
+        }
+        return _jsonResponse(<String, Object?>{'data': <String, Object?>{}});
+      });
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+        persistedQueries: true,
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      expect(result.isOk, isTrue);
+      expect(calls, 2);
+      await transport.close();
+    });
+
+    test('a 400 with another error does not retry', () async {
+      var calls = 0;
+      final client = _FakeHttpClient((request) async {
+        calls++;
+        return _jsonResponse(<String, Object?>{
+          'errors': <Object?>[
+            <String, Object?>{'message': 'bad input'},
+          ],
+        }, status: 400);
+      });
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+        persistedQueries: true,
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isA<NetworkFailure>());
+      expect(calls, 1);
+      await transport.close();
+    });
+  });
+
+  group('HttpGraphqlTransport headers', () {
+    test('normalizes outbound header names to one case', () async {
+      late http.BaseRequest captured;
+      final client = _FakeHttpClient((request) async {
+        captured = request;
+        return _jsonResponse(<String, Object?>{'data': <String, Object?>{}});
+      });
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+        defaultHeaders: <String, String>{
+          'Content-Type': 'text/plain',
+          'Authorization': 'Bearer default',
+          'X-Mixed': '1',
+        },
+      );
+      await transport.send(
+        const GraphqlRequest(
+          document: 'query { x }',
+          headers: <String, String>{
+            'content-type': 'application/graphql',
+            'authorization': 'Bearer call',
+          },
+        ),
+        context: ZfaContext.root(),
+      );
+      final keys = captured.headers.keys.toList();
+      for (final key in keys) {
+        expect(
+          key,
+          key.toLowerCase(),
+          reason: 'header $key must be normalized',
+        );
+      }
+      expect(
+        keys.where((key) => key.toLowerCase() == 'content-type'),
+        hasLength(1),
+      );
+      expect(
+        keys.where((key) => key.toLowerCase() == 'authorization'),
+        hasLength(1),
+      );
+      // The transport's JSON content type wins over a caller-supplied one.
+      expect(captured.headers['content-type'], startsWith('application/json'));
+      // The request's authorization wins over the default one.
+      expect(captured.headers['authorization'], 'Bearer call');
       await transport.close();
     });
   });

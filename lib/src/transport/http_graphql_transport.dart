@@ -66,7 +66,7 @@ final class HttpGraphqlTransport implements GraphqlTransport {
     final first = await _dispatch(request, context, hashOnly: persistedQueries);
     if (!persistedQueries) return first;
     final wire = first.valueOrNull;
-    if (wire == null || !_isPersistedQueryNotFound(wire)) return first;
+    if (wire == null || !_isPersistedQueryNotFound(wire.errors)) return first;
     return _dispatch(request, context, hashOnly: false);
   }
 
@@ -138,6 +138,12 @@ final class HttpGraphqlTransport implements GraphqlTransport {
 
       final errors = _tryParseErrors(body);
       if (status < 200 || status >= 300) {
+        // Apollo/Yoga answer a hash miss with HTTP 400; the APQ handshake
+        // still owns that answer, so retry with the document before mapping
+        // the status into a failure.
+        if (hashOnly && _isPersistedQueryNotFound(errors)) {
+          return await _dispatch(request, context, hashOnly: false);
+        }
         return Err(
           GraphqlFailureMapper.fromHttpStatus(
             status,
@@ -156,6 +162,7 @@ final class HttpGraphqlTransport implements GraphqlTransport {
         return Err(
           AppFailure.network(
             message: 'Malformed GraphQL response: $error',
+            statusCode: status,
             requestUri: endpoint,
             reason: NetworkFailureReason.protocol,
           ),
@@ -199,7 +206,16 @@ final class HttpGraphqlTransport implements GraphqlTransport {
     Future<void> abortTrigger, {
     required bool hashOnly,
   }) {
-    final headers = <String, String>{...defaultHeaders, ...request.headers};
+    // Normalize the header names: a caller-supplied `Content-Type` or
+    // `Authorization` must not survive beside the transport's own lowercase
+    // one as a second, conflicting entry. Request headers win over defaults.
+    final headers = <String, String>{};
+    for (final entry in defaultHeaders.entries) {
+      headers[entry.key.toLowerCase()] = entry.value;
+    }
+    for (final entry in request.headers.entries) {
+      headers[entry.key.toLowerCase()] = entry.value;
+    }
     final payload = request.toJson();
     if (persistedQueries) {
       payload['extensions'] = <String, Object?>{
@@ -250,8 +266,8 @@ final class HttpGraphqlTransport implements GraphqlTransport {
     return multipart;
   }
 
-  static bool _isPersistedQueryNotFound(GraphqlWireResponse response) {
-    for (final error in response.errors) {
+  static bool _isPersistedQueryNotFound(Iterable<GraphqlError> errors) {
+    for (final error in errors) {
       final code = error.code;
       if (code == 'PERSISTED_QUERY_NOT_FOUND' ||
           code == 'PERSISTED_QUERY_NOT_SUPPORTED' ||
