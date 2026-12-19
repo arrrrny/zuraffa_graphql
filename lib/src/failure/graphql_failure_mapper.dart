@@ -107,15 +107,115 @@ abstract final class GraphqlFailureMapper {
 
   /// The `Retry-After` wait, in seconds or as an HTTP date, when the server
   /// sent one.
+  ///
+  /// The header name matches case-insensitively, and the date accepts the
+  /// RFC 7231 HTTP-date forms (`IMF-fixdate`, RFC 850, asctime) as well as
+  /// ISO-8601. Parsing stays pure Dart so web targets remain supported.
   static Duration? retryAfter(Map<String, String> headers) {
-    final raw = headers['retry-after'];
+    final raw = _header(headers, 'retry-after');
     if (raw == null) return null;
-    final seconds = int.tryParse(raw.trim());
-    if (seconds != null) return Duration(seconds: seconds);
-    final date = DateTime.tryParse(raw);
+    final value = raw.trim();
+    final seconds = int.tryParse(value);
+    if (seconds != null) {
+      return seconds.isNegative ? Duration.zero : Duration(seconds: seconds);
+    }
+    final date = _parseHttpDate(value) ?? DateTime.tryParse(value);
     if (date == null) return null;
-    final wait = date.difference(DateTime.now().toUtc());
+    final wait = date.toUtc().difference(DateTime.now().toUtc());
     return wait.isNegative ? Duration.zero : wait;
+  }
+
+  static String? _header(Map<String, String> headers, String name) {
+    final direct = headers[name];
+    if (direct != null) return direct;
+    for (final entry in headers.entries) {
+      if (entry.key.toLowerCase() == name) return entry.value;
+    }
+    return null;
+  }
+
+  static const _months = <String>[
+    'jan', 'feb', 'mar', 'apr', 'may', 'jun', //
+    'jul', 'aug', 'sep', 'oct', 'nov', 'dec',
+  ];
+
+  // `Sun, 06 Nov 1994 08:49:37 GMT` - IMF-fixdate / RFC 1123.
+  static final _imfFixdate = RegExp(
+    r'^[A-Za-z]{3},\s*(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\s+'
+    r'(\d{1,2}):(\d{2}):(\d{2})\s+GMT$',
+  );
+
+  // `Sunday, 06-Nov-94 08:49:37 GMT` - RFC 850.
+  static final _rfc850 = RegExp(
+    r'^[A-Za-z]+,\s*(\d{1,2})-([A-Za-z]{3})-(\d{2})\s+'
+    r'(\d{1,2}):(\d{2}):(\d{2})\s+GMT$',
+  );
+
+  // `Sun Nov  6 08:49:37 1994` - asctime.
+  static final _asctime = RegExp(
+    r'^[A-Za-z]{3}\s+([A-Za-z]{3})\s+(\d{1,2})\s+'
+    r'(\d{1,2}):(\d{2}):(\d{2})\s+(\d{4})$',
+  );
+
+  /// Parses an RFC 7231 HTTP-date, or returns null when [raw] is not one.
+  static DateTime? _parseHttpDate(String raw) {
+    final imf = _imfFixdate.firstMatch(raw);
+    if (imf != null) {
+      return _utcDate(
+        int.parse(imf[3]!),
+        _month(imf[2]!),
+        int.parse(imf[1]!),
+        int.parse(imf[4]!),
+        int.parse(imf[5]!),
+        int.parse(imf[6]!),
+      );
+    }
+    final rfc850 = _rfc850.firstMatch(raw);
+    if (rfc850 != null) {
+      // A two-digit year more than 50 years ahead means the past century.
+      var year = 2000 + int.parse(rfc850[3]!);
+      if (year > DateTime.now().year + 50) year -= 100;
+      return _utcDate(
+        year,
+        _month(rfc850[2]!),
+        int.parse(rfc850[1]!),
+        int.parse(rfc850[4]!),
+        int.parse(rfc850[5]!),
+        int.parse(rfc850[6]!),
+      );
+    }
+    final asctime = _asctime.firstMatch(raw);
+    if (asctime != null) {
+      return _utcDate(
+        int.parse(asctime[6]!),
+        _month(asctime[1]!),
+        int.parse(asctime[2]!),
+        int.parse(asctime[3]!),
+        int.parse(asctime[4]!),
+        int.parse(asctime[5]!),
+      );
+    }
+    return null;
+  }
+
+  static int? _month(String name) {
+    final index = _months.indexOf(name.toLowerCase());
+    return index < 0 ? null : index + 1;
+  }
+
+  static DateTime? _utcDate(
+    int year,
+    int? month,
+    int day,
+    int hour,
+    int minute,
+    int second,
+  ) {
+    if (month == null || day < 1 || hour > 23 || minute > 59 || second > 59) {
+      return null;
+    }
+    if (day > DateTime.utc(year, month + 1, 0).day) return null;
+    return DateTime.utc(year, month, day, hour, minute, second);
   }
 
   static AppFailure? _fromGraphqlCode(

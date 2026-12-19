@@ -4,6 +4,57 @@ import 'package:test/test.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
+/// Formats [at] as an RFC 7231 `IMF-fixdate`, e.g. `Sun, 06 Nov 1994 08:49:37
+/// GMT` - the format a real HTTP server sends in `Retry-After`.
+String _imfFixdate(DateTime at) {
+  const weekdays = <String>['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const months = <String>[
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  final utc = at.toUtc();
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${weekdays[utc.weekday - 1]}, ${two(utc.day)} '
+      '${months[utc.month - 1]} ${utc.year} ${two(utc.hour)}:${two(utc.minute)}:'
+      '${two(utc.second)} GMT';
+}
+
+/// Formats [at] as an RFC 850 date, e.g. `Sunday, 06-Nov-94 08:49:37 GMT`.
+String _rfc850(DateTime at) {
+  const weekdays = <String>[
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+    'Sunday',
+  ];
+  const months = <String>[
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  final utc = at.toUtc();
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${weekdays[utc.weekday - 1]}, ${two(utc.day)}-'
+      '${months[utc.month - 1]}-${two(utc.year % 100)} ${two(utc.hour)}:'
+      '${two(utc.minute)}:${two(utc.second)} GMT';
+}
+
+/// Formats [at] as an asctime date, e.g. `Sun Nov  6 08:49:37 1994`.
+String _asctime(DateTime at) {
+  const weekdays = <String>['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const months = <String>[
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  final utc = at.toUtc();
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${weekdays[utc.weekday - 1]} ${months[utc.month - 1]} '
+      '${two(utc.day)} ${two(utc.hour)}:${two(utc.minute)}:${two(utc.second)} '
+      '${utc.year}';
+}
+
 void main() {
   group('GraphqlFailureMapper.fromHttpStatus', () {
     final requestUri = Uri.parse('https://api.example.com/graphql');
@@ -66,6 +117,63 @@ void main() {
       ) as RateLimitFailure;
       expect(failure.retryAfter, isNotNull);
       expect(failure.retryAfter!.inSeconds, greaterThanOrEqualTo(28));
+    });
+
+    test('429 parses an IMF-fixdate (RFC 7231) Retry-After', () {
+      final at = DateTime.now().toUtc().add(const Duration(seconds: 30));
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        429,
+        headers: <String, String>{'retry-after': _imfFixdate(at)},
+      ) as RateLimitFailure;
+      expect(failure.retryAfter, isNotNull);
+      expect(failure.retryAfter!.inSeconds, greaterThanOrEqualTo(28));
+    });
+
+    test('parses RFC 850 and asctime Retry-After dates', () {
+      final at = DateTime.now().toUtc().add(const Duration(seconds: 30));
+      expect(
+        GraphqlFailureMapper.retryAfter(<String, String>{
+          'retry-after': _rfc850(at),
+        })!.inSeconds,
+        greaterThanOrEqualTo(28),
+      );
+      expect(
+        GraphqlFailureMapper.retryAfter(<String, String>{
+          'retry-after': _asctime(at),
+        })!.inSeconds,
+        greaterThanOrEqualTo(28),
+      );
+    });
+
+    test('clamps a negative Retry-After to zero', () {
+      expect(
+        GraphqlFailureMapper.retryAfter(<String, String>{'retry-after': '-5'}),
+        Duration.zero,
+      );
+    });
+
+    test('rejects out-of-range date fields instead of rolling them over', () {
+      expect(
+        GraphqlFailureMapper.retryAfter(<String, String>{
+          'retry-after': 'Sun, 06 Nov 1994 08:49:60 GMT',
+        }),
+        isNull,
+      );
+    });
+
+    test('matches the Retry-After header case-insensitively', () {
+      expect(
+        GraphqlFailureMapper.retryAfter(<String, String>{'Retry-After': '7'}),
+        const Duration(seconds: 7),
+      );
+      expect(
+        GraphqlFailureMapper.retryAfter(<String, String>{
+          'RETRY-AFTER': _imfFixdate(
+            DateTime.now().toUtc().add(const Duration(seconds: 30)),
+          ),
+        })!.inSeconds,
+        greaterThanOrEqualTo(28),
+      );
     });
 
     test('a Retry-After in the past clamps to zero', () {
