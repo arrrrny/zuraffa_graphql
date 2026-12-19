@@ -116,7 +116,9 @@ abstract final class GraphqlFailureMapper {
     if (raw == null) return null;
     final value = raw.trim();
     final seconds = int.tryParse(value);
-    if (seconds != null) return Duration(seconds: seconds);
+    if (seconds != null) {
+      return seconds.isNegative ? Duration.zero : Duration(seconds: seconds);
+    }
     final date = _parseHttpDate(value) ?? DateTime.tryParse(value);
     if (date == null) return null;
     final wait = date.toUtc().difference(DateTime.now().toUtc());
@@ -209,7 +211,7 @@ abstract final class GraphqlFailureMapper {
     int minute,
     int second,
   ) {
-    if (month == null || day < 1 || hour > 23 || minute > 59 || second > 60) {
+    if (month == null || day < 1 || hour > 23 || minute > 59 || second > 59) {
       return null;
     }
     if (day > DateTime.utc(year, month + 1, 0).day) return null;
