@@ -391,9 +391,55 @@ final class WsGraphqlTransport implements GraphqlTransport {
 
       // Resolve the init payload before arming the ack race: a provider that
       // throws must not leave a pending ack behind, and a rotated credential
-      // is exactly what a reconnect needs to send.
+      // is exactly what a reconnect needs to send. The provider is user code,
+      // so it gets the same fence as the ack race below: a hung future must
+      // not wedge _connecting past close(), and cancellation, timeout or a
+      // socket loss during it must answer promptly instead of after a doomed
+      // connection_init.
       final provider = connectionParamsProvider;
-      final params = provider == null ? connectionParams : await provider();
+      final Map<String, Object?> params;
+      if (provider == null) {
+        params = connectionParams;
+      } else {
+        final providerSignal = cancellationSignal(context);
+        final providerTimeout = Completer<Object?>();
+        final providerTimer = Timer(ackTimeout, () {
+          if (!providerTimeout.isCompleted) {
+            providerTimeout.complete(
+              AppFailure.timeout(
+                message: 'GraphQL connection params timed out',
+              ),
+            );
+          }
+        });
+        final Object? resolved;
+        try {
+          resolved = await Future.any<Object?>([
+            provider(),
+            // The signal only fires when the token is cancelled, so an abort
+            // failure always exists here.
+            providerSignal.cancelled.then<Object?>(
+              (_) => context.abortFailure!,
+            ),
+            providerTimeout.future,
+          ]);
+        } finally {
+          providerTimer.cancel();
+          providerSignal.detach();
+        }
+        if (resolved is AppFailure) {
+          await _disconnect();
+          return Err(resolved);
+        }
+        params = resolved as Map<String, Object?>;
+        if (!identical(_socket, socket)) {
+          return Err(
+            AppFailure.network(
+              message: 'GraphQL WebSocket lost during connection init',
+            ),
+          );
+        }
+      }
 
       final ack = Completer<void>();
       _ack = ack;
