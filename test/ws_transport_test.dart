@@ -10,11 +10,12 @@ import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 final Uri _endpoint = Uri.parse('wss://api.example.com/graphql');
 
 final class FakeGraphqlSocket implements GraphqlWebSocket {
-  FakeGraphqlSocket({Future<void>? ready})
-    : _ready = ready ?? Future<void>.value();
+  FakeGraphqlSocket({Future<void>? ready, bool sync = false})
+    : _ready = ready ?? Future<void>.value(),
+      _messages = StreamController<Object?>(sync: sync);
 
   final Future<void> _ready;
-  final StreamController<Object?> _messages = StreamController<Object?>();
+  final StreamController<Object?> _messages;
   final List<Object?> sent = <Object?>[];
   int closeCount = 0;
   bool throwOnSend = false;
@@ -929,6 +930,61 @@ void main() {
       await subscription.cancel();
       await transport.close();
     });
+
+    test(
+      'a socket loss right after the reconnect ack re-enters the loop',
+      () async {
+        final sockets = <FakeGraphqlSocket>[];
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) {
+            // Sync delivery lets the test kill the reconnect socket inside the
+            // post-ack re-subscribe window, so the loss lands while the guard
+            // is still set: the interleaving the guard must survive.
+            final socket = FakeGraphqlSocket(sync: sockets.isNotEmpty);
+            sockets.add(socket);
+            return socket;
+          },
+          clock: ZfaVirtualClock(1),
+          reconnectBackoff: const Duration(milliseconds: 1),
+        );
+        // ignore: cancel_subscriptions
+        final subscription = transport
+            .subscribe(
+              const GraphqlRequest(
+                document: 'subscription { tick }',
+                kind: GraphqlOperationKind.subscription,
+              ),
+              context: ZfaContext.root(),
+            )
+            .listen((_) {});
+        await settle();
+        sockets[0].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await settle();
+        await sockets[0].finish();
+        await settle();
+        expect(sockets, hasLength(2));
+
+        sockets[1].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await sockets[1].finish();
+        await settle();
+        // The loss must be recorded and re-entered, not swallowed: a fresh
+        // socket owns the still-active subscription.
+        expect(sockets, hasLength(3));
+        expect(transport.activeSubscriptionCount, 1);
+        sockets[2].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await settle();
+        expect(sockets[2].ofType('subscribe'), hasLength(1));
+        await subscription.cancel();
+        await transport.close();
+      },
+    );
 
     test(
       'a socket loss during a reconnect attempt does not start a second loop',

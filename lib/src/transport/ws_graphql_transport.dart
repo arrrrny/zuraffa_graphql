@@ -121,6 +121,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
   int _nextId = 0;
   int _reconnectAttempts = 0;
   bool _reconnecting = false;
+  bool _reconnectPending = false;
   final Map<String, _ActiveSubscription> _active =
       <String, _ActiveSubscription>{};
   final Map<String, Completer<Result<GraphqlWireResponse, AppFailure>>> _unary =
@@ -241,16 +242,12 @@ final class WsGraphqlTransport implements GraphqlTransport {
     controller = StreamController<Result<GraphqlWireResponse, AppFailure>>(
       onListen: () async {
         if (_closed) {
-          controller.add(
-            Err(AppFailure.unexpected(message: 'WsGraphqlTransport is closed')),
-          );
-          unawaited(controller.close());
+          fail(AppFailure.unexpected(message: 'WsGraphqlTransport is closed'));
           return;
         }
         final abort = context.abortFailure;
         if (abort != null) {
-          controller.add(Err(abort));
-          unawaited(controller.close());
+          fail(abort);
           return;
         }
         final connected = await _ensureConnected(context);
@@ -262,23 +259,18 @@ final class WsGraphqlTransport implements GraphqlTransport {
           return;
         }
         if (connected case Err<void, AppFailure>(:final failure)) {
-          controller.add(Err(failure));
-          unawaited(controller.close());
+          fail(failure);
           return;
         }
         if (_closed) {
-          controller.add(
-            Err(AppFailure.unexpected(message: 'WsGraphqlTransport is closed')),
-          );
-          unawaited(controller.close());
+          fail(AppFailure.unexpected(message: 'WsGraphqlTransport is closed'));
           return;
         }
         // The context may have aborted while the handshake was in flight; do
         // not register an entry or send a frame for an operation nobody owns.
         final abortAfterConnect = context.abortFailure;
         if (abortAfterConnect != null) {
-          controller.add(Err(abortAfterConnect));
-          unawaited(controller.close());
+          fail(abortAfterConnect);
           return;
         }
         id = '${_nextId++}';
@@ -573,7 +565,13 @@ final class WsGraphqlTransport implements GraphqlTransport {
     // Socket loss while a reconnect attempt is in flight must join the running
     // loop, not start a parallel one: two loops race on _reconnectAttempts,
     // _socket and _connecting and exhaust the attempt budget twice as fast.
-    if (_reconnecting) return;
+    if (_reconnecting) {
+      // A loss arriving while this loop is still finishing its send round
+      // must be recorded: dropping it would leave active subscriptions with
+      // no socket and no loop to reconnect them.
+      _reconnectPending = true;
+      return;
+    }
     _reconnecting = true;
     try {
       while (!_closed &&
@@ -586,6 +584,9 @@ final class WsGraphqlTransport implements GraphqlTransport {
         final connected = await _ensureConnected(context);
         if (connected.isOk) {
           _reconnectAttempts = 0;
+          // A live handshake supersedes any loss recorded while it was in
+          // flight; the socket check below covers a loss during the sends.
+          _reconnectPending = false;
           for (final active in _active.values) {
             _send(<String, Object?>{
               'id': active.id,
@@ -593,7 +594,10 @@ final class WsGraphqlTransport implements GraphqlTransport {
               'payload': active.request.toJson(),
             });
           }
-          return;
+          if (_socket != null) return;
+          // The socket died while the re-subscribe frames were written:
+          // looping again is what keeps the active subscriptions alive.
+          continue;
         }
         final abort = context.abortFailure;
         if (abort != null) {
@@ -612,6 +616,10 @@ final class WsGraphqlTransport implements GraphqlTransport {
       );
     } finally {
       _reconnecting = false;
+      if (_reconnectPending) {
+        _reconnectPending = false;
+        if (!_closed && _active.isNotEmpty) unawaited(_reconnect());
+      }
     }
   }
 
