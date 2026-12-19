@@ -83,6 +83,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
     required this.endpoint,
     GraphqlWebSocketConnector? connector,
     this.connectionParams = const <String, Object?>{},
+    this.connectionParamsProvider,
     this.clock = const ZfaSystemClock(),
     this.reconnectBackoff = const Duration(milliseconds: 200),
     this.maxReconnectAttempts = 5,
@@ -94,6 +95,14 @@ final class WsGraphqlTransport implements GraphqlTransport {
 
   /// Payload sent with `connection_init` (auth tokens, client identity).
   final Map<String, Object?> connectionParams;
+
+  /// Resolves the `connection_init` payload for each (re)connect.
+  ///
+  /// When set it is awaited every time a handshake starts, so rotated or
+  /// refreshed auth credentials reach `connection_init` on a reconnect
+  /// instead of replaying the expired [connectionParams] captured at
+  /// construction. When it is null [connectionParams] is sent as-is.
+  final Future<Map<String, Object?>> Function()? connectionParamsProvider;
 
   /// Clock the reconnect backoff waits on.
   final ZfaClock clock;
@@ -380,12 +389,61 @@ final class WsGraphqlTransport implements GraphqlTransport {
       );
       await socket.ready;
 
+      // Resolve the init payload before arming the ack race: a provider that
+      // throws must not leave a pending ack behind, and a rotated credential
+      // is exactly what a reconnect needs to send. The provider is user code,
+      // so it gets the same fence as the ack race below: a hung future must
+      // not wedge _connecting past close(), and cancellation, timeout or a
+      // socket loss during it must answer promptly instead of after a doomed
+      // connection_init.
+      final provider = connectionParamsProvider;
+      final Map<String, Object?> params;
+      if (provider == null) {
+        params = connectionParams;
+      } else {
+        final providerSignal = cancellationSignal(context);
+        final providerTimeout = Completer<Object?>();
+        final providerTimer = Timer(ackTimeout, () {
+          if (!providerTimeout.isCompleted) {
+            providerTimeout.complete(
+              AppFailure.timeout(
+                message: 'GraphQL connection params timed out',
+              ),
+            );
+          }
+        });
+        final Object? resolved;
+        try {
+          resolved = await Future.any<Object?>([
+            provider(),
+            // The signal only fires when the token is cancelled, so an abort
+            // failure always exists here.
+            providerSignal.cancelled.then<Object?>(
+              (_) => context.abortFailure!,
+            ),
+            providerTimeout.future,
+          ]);
+        } finally {
+          providerTimer.cancel();
+          providerSignal.detach();
+        }
+        if (resolved is AppFailure) {
+          await _disconnect();
+          return Err(resolved);
+        }
+        params = resolved as Map<String, Object?>;
+        if (!identical(_socket, socket)) {
+          return Err(
+            AppFailure.network(
+              message: 'GraphQL WebSocket lost during connection init',
+            ),
+          );
+        }
+      }
+
       final ack = Completer<void>();
       _ack = ack;
-      _send(<String, Object?>{
-        'type': 'connection_init',
-        'payload': connectionParams,
-      });
+      _send(<String, Object?>{'type': 'connection_init', 'payload': params});
 
       final signal = cancellationSignal(context);
       final timeout = Completer<Object?>();
@@ -599,13 +657,10 @@ final class WsGraphqlTransport implements GraphqlTransport {
           // looping again is what keeps the active subscriptions alive.
           continue;
         }
-        final abort = context.abortFailure;
-        if (abort != null) {
-          // A cancelled context, an elapsed deadline or an exhausted budget is
-          // a decision, not a transient: another attempt cannot change it.
-          _failActive(abort);
-          return;
-        }
+        // The first context can be done (cancelled, expired) while its
+        // siblings are still live: fail ONLY those, and let the next round
+        // reconnect the live ones. A shared reconnect never poisons them.
+        _failAbortedActive();
       }
       if (_active.isEmpty) return;
       _failActive(
@@ -620,6 +675,23 @@ final class WsGraphqlTransport implements GraphqlTransport {
         _reconnectPending = false;
         if (!_closed && _active.isNotEmpty) unawaited(_reconnect());
       }
+    }
+  }
+
+  /// Settles each active subscription whose own context is done, with that
+  /// context's abort failure.
+  ///
+  /// The reconnect handshake is shared by every active subscription, but a
+  /// cancelled token or an elapsed deadline is a decision about ONE of them:
+  /// failing all siblings because the first context is done is how a healthy
+  /// subscription used to die.
+  void _failAbortedActive() {
+    for (final subscription in _active.values.toList(growable: false)) {
+      final failure = subscription.context.abortFailure;
+      if (failure == null) continue;
+      if (_active.remove(subscription.id) == null) continue;
+      subscription.controller.add(Err(failure));
+      unawaited(subscription.controller.close());
     }
   }
 

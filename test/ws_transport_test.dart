@@ -1121,6 +1121,253 @@ void main() {
       expect(events.single.errorOrNull, isA<NetworkFailure>());
       await transport.close();
     });
+
+    test(
+      'an aborted sibling context never fails a live subscription',
+      () async {
+        final sockets = <FakeGraphqlSocket>[];
+        final contextClock = ZfaVirtualClock(1);
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) {
+            final socket = FakeGraphqlSocket();
+            sockets.add(socket);
+            return socket;
+          },
+          clock: ZfaVirtualClock(2),
+          reconnectBackoff: const Duration(milliseconds: 1),
+        );
+        final expiringEvents = <Result<GraphqlWireResponse, AppFailure>>[];
+        final expiringDone = Completer<void>();
+        final liveEvents = <Result<GraphqlWireResponse, AppFailure>>[];
+        // Registered FIRST, so the reconnect loop meets its context first.
+        // It ends by itself when the reconnect fails it, hence no cancel.
+        transport
+            .subscribe(
+              const GraphqlRequest(
+                document: 'subscription { doomed }',
+                kind: GraphqlOperationKind.subscription,
+              ),
+              context: ZfaContext.root(
+                clock: contextClock,
+                deadline: contextClock.now.add(const Duration(seconds: 1)),
+              ),
+            )
+            .listen(expiringEvents.add, onDone: expiringDone.complete);
+        // ignore: cancel_subscriptions
+        final live = transport
+            .subscribe(
+              const GraphqlRequest(
+                document: 'subscription { tick }',
+                kind: GraphqlOperationKind.subscription,
+              ),
+              context: ZfaContext.root(),
+            )
+            .listen(liveEvents.add);
+        await settle();
+        sockets[0].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await settle();
+        expect(transport.activeSubscriptionCount, 2);
+        // The first context expires without its real deadline timer firing.
+        contextClock.advance(const Duration(seconds: 2));
+        await sockets[0].finish();
+        await settle();
+        await expiringDone.future;
+        expect(expiringEvents.single.errorOrNull, isA<TimeoutFailure>());
+        // The sibling's context is live: it must be reconnected, not failed.
+        expect(liveEvents, isEmpty);
+        expect(transport.activeSubscriptionCount, 1);
+        expect(sockets, hasLength(2));
+        sockets[1].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await settle();
+        expect(sockets[1].ofType('subscribe'), hasLength(1));
+        await live.cancel();
+        await transport.close();
+      },
+    );
+
+    test(
+      'a reconnect refreshes connectionParams through the provider',
+      () async {
+        final sockets = <FakeGraphqlSocket>[];
+        var token = 'expired';
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) {
+            final socket = FakeGraphqlSocket();
+            sockets.add(socket);
+            return socket;
+          },
+          connectionParamsProvider: () async => <String, Object?>{
+            'token': token,
+          },
+          clock: ZfaVirtualClock(1),
+          reconnectBackoff: const Duration(milliseconds: 1),
+        );
+        final subscription = transport
+            .subscribe(
+              const GraphqlRequest(
+                document: 'subscription { tick }',
+                kind: GraphqlOperationKind.subscription,
+              ),
+              context: ZfaContext.root(),
+            )
+            .listen((_) {});
+        await settle();
+        expect(
+          sockets[0].ofType('connection_init').single['payload'],
+          <String, Object?>{'token': 'expired'},
+        );
+        sockets[0].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await settle();
+        token = 'rotated';
+        await sockets[0].finish();
+        await settle();
+        expect(sockets, hasLength(2));
+        expect(
+          sockets[1].ofType('connection_init').single['payload'],
+          <String, Object?>{'token': 'rotated'},
+        );
+        await subscription.cancel();
+        await transport.close();
+      },
+    );
+
+    test(
+      'the handshake awaits an asynchronous connectionParamsProvider',
+      () async {
+        final provider = Completer<Map<String, Object?>>();
+        final socket = FakeGraphqlSocket();
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) => socket,
+          connectionParamsProvider: () => provider.future,
+        );
+        final future = transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(),
+        );
+        await settle();
+        // The provider is the async refresh seam: init waits for it.
+        expect(socket.ofType('connection_init'), isEmpty);
+        provider.complete(<String, Object?>{'token': 'late'});
+        await settle();
+        expect(
+          socket.ofType('connection_init').single['payload'],
+          <String, Object?>{'token': 'late'},
+        );
+        socket.emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+        await settle();
+        socket.emit(
+          jsonEncode(<String, Object?>{
+            'id': socket.ofType('subscribe').single['id'],
+            'type': 'next',
+            'payload': <String, Object?>{'data': <String, Object?>{}},
+          }),
+        );
+        expect((await future).isOk, isTrue);
+        await transport.close();
+      },
+    );
+
+    test('a hung connectionParamsProvider is bounded by ackTimeout', () async {
+      final provider = Completer<Map<String, Object?>>();
+      final socket = FakeGraphqlSocket();
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => socket,
+        connectionParamsProvider: () => provider.future,
+        ackTimeout: const Duration(milliseconds: 20),
+      );
+      final future = transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      await settle();
+      // The provider never completes: the handshake must not wait forever.
+      expect(socket.ofType('connection_init'), isEmpty);
+      final result = await future;
+      expect(result.errorOrNull, isA<TimeoutFailure>());
+      // The socket was released, not left wedged behind the pending provider.
+      expect(socket.closeCount, greaterThanOrEqualTo(1));
+      await transport.close();
+    });
+
+    test('a socket loss during the connectionParamsProvider await returns promptly', () async {
+      final provider = Completer<Map<String, Object?>>();
+      final socket = FakeGraphqlSocket();
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => socket,
+        connectionParamsProvider: () => provider.future,
+        ackTimeout: const Duration(seconds: 30),
+      );
+      final future = transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      await settle();
+      await socket.finish();
+      await settle();
+      provider.complete(<String, Object?>{'token': 'late'});
+      // The loss is observed as soon as the provider resolves: no
+      // connection_init into the void, no ackTimeout wait.
+      final result = await future.timeout(const Duration(seconds: 5));
+      expect(result.errorOrNull, isA<NetworkFailure>());
+      expect(socket.ofType('connection_init'), isEmpty);
+      await transport.close();
+    });
+
+    test('a throwing connectionParamsProvider settles the connect and the next one succeeds', () async {
+      final sockets = <FakeGraphqlSocket>[];
+      var calls = 0;
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) {
+          final socket = FakeGraphqlSocket();
+          sockets.add(socket);
+          return socket;
+        },
+        connectionParamsProvider: () async {
+          calls++;
+          if (calls == 1) throw StateError('provider exploded');
+          return <String, Object?>{'token': 'rotated'};
+        },
+      );
+      final failed = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      expect(failed.errorOrNull, isA<UnexpectedFailure>());
+
+      final retried = transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      await settle();
+      expect(sockets, hasLength(2));
+      expect(
+        sockets[1].ofType('connection_init').single['payload'],
+        <String, Object?>{'token': 'rotated'},
+      );
+      sockets[1].emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+      await settle();
+      sockets[1].emit(
+        jsonEncode(<String, Object?>{
+          'id': sockets[1].ofType('subscribe').single['id'],
+          'type': 'next',
+          'payload': <String, Object?>{'data': <String, Object?>{}},
+        }),
+      );
+      expect((await retried).isOk, isTrue);
+      await transport.close();
+    });
   });
 
   group('WsGraphqlTransport lifecycle', () {
