@@ -19,6 +19,8 @@ abstract final class GraphqlFailureMapper {
   /// * `409` - [ConflictFailure].
   /// * `429` - [RateLimitFailure], carrying `Retry-After` when present.
   /// * `5xx` - retryable [NetworkFailure] with the status attached.
+  /// * any other `4xx` - non-retryable [UnexpectedFailure]: a client error
+  ///   (malformed query, bad arguments) cannot succeed on retry.
   /// * anything else - [NetworkFailure] with the status attached.
   ///
   /// A GraphQL error code in [errors] refines the status when it names a more
@@ -58,6 +60,18 @@ abstract final class GraphqlFailureMapper {
           code: _firstCode(errors),
         );
       default:
+        final refined = _firstMappedError(
+          errors,
+          message: detail,
+          statusCode: statusCode,
+        );
+        if (refined != null) return refined;
+        if (statusCode >= 400 && statusCode < 500) {
+          return AppFailure.unexpected(
+            message: detail,
+            code: _firstCode(errors),
+          );
+        }
         return AppFailure.network(
           message: detail,
           statusCode: statusCode,
@@ -81,14 +95,12 @@ abstract final class GraphqlFailureMapper {
     final message = errors.isEmpty
         ? 'GraphQL request failed'
         : errors.map((error) => error.message).join('; ');
-    for (final error in errors) {
-      final mapped = _fromGraphqlCode(
-        error.code,
-        message: message,
-        statusCode: statusCode,
-      );
-      if (mapped != null) return mapped;
-    }
+    final mapped = _firstMappedError(
+      errors,
+      message: message,
+      statusCode: statusCode,
+    );
+    if (mapped != null) return mapped;
     return AppFailure.network(
       message: message,
       statusCode: statusCode,
@@ -118,6 +130,22 @@ abstract final class GraphqlFailureMapper {
     return wait.isNegative ? Duration.zero : wait;
   }
 
+  static AppFailure? _firstMappedError(
+    List<GraphqlError> errors, {
+    required String message,
+    int? statusCode,
+  }) {
+    for (final error in errors) {
+      final mapped = _fromGraphqlCode(
+        error.code,
+        message: message,
+        statusCode: statusCode,
+      );
+      if (mapped != null) return mapped;
+    }
+    return null;
+  }
+
   static AppFailure? _fromGraphqlCode(
     String? code, {
     required String message,
@@ -144,6 +172,10 @@ abstract final class GraphqlFailureMapper {
         return AppFailure.rateLimit(message: message, code: code);
       case 'TIMEOUT':
         return AppFailure.timeout(message: message, code: code);
+      case 'GRAPHQL_VALIDATION_FAILED':
+      case 'GRAPHQL_PARSE_FAILED':
+      case 'BAD_USER_INPUT':
+        return AppFailure.unexpected(message: message, code: code);
       case 'INTERNAL_SERVER_ERROR':
       case 'BAD_GATEWAY':
       case 'SERVICE_UNAVAILABLE':
