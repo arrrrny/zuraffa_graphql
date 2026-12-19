@@ -155,9 +155,10 @@ final class WebSocketChannelGraphqlSocket
 typedef GraphqlWebSocketConnector = GraphqlWebSocket Function(Uri endpoint);
 GraphqlWebSocket _defaultConnector(Uri endpoint);
 final class WsGraphqlTransport
-  WsGraphqlTransport({required this.endpoint, GraphqlWebSocketConnector? connector, this.connectionParams = const <String, Object?>{}, this.clock = const ZfaSystemClock(), this.reconnectBackoff = const Duration(milliseconds: 200), this.maxReconnectAttempts = 5, this.ackTimeout = const Duration(seconds: 10)});
+  WsGraphqlTransport({required this.endpoint, GraphqlWebSocketConnector? connector, this.connectionParams = const <String, Object?>{}, this.connectionParamsProvider, this.clock = const ZfaSystemClock(), this.reconnectBackoff = const Duration(milliseconds: 200), this.maxReconnectAttempts = 5, this.ackTimeout = const Duration(seconds: 10)});
   Uri endpoint;
   Map<String, Object?> connectionParams;
+  Future<Map<String, Object?>> Function()? connectionParamsProvider;
   ZfaClock clock;
   Duration reconnectBackoff;
   int maxReconnectAttempts;
