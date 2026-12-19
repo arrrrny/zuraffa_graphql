@@ -185,6 +185,23 @@ void main() {
       expect(failure.retryAfter, Duration.zero);
     });
 
+    test('a refined rate limit keeps Retry-After and scope', () {
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        400,
+        headers: <String, String>{'retry-after': '7'},
+        requestUri: requestUri,
+        errors: <GraphqlError>[
+          const GraphqlError(
+            message: 'slow down',
+            extensions: <String, Object?>{'code': 'RATE_LIMITED'},
+          ),
+        ],
+      ) as RateLimitFailure;
+      expect(failure.retryAfter, const Duration(seconds: 7));
+      expect(failure.scope, 'api.example.com');
+      expect(failure.code, 'RATE_LIMITED');
+    });
+
     test('an unparseable Retry-After is null', () {
       expect(GraphqlFailureMapper.retryAfter(<String, String>{}), isNull);
       expect(
@@ -214,11 +231,123 @@ void main() {
       expect(failure.message, contains('down'));
     });
 
-    test('any other status is a network failure', () {
+    test('a 5xx with no GraphQL error is a retryable network failure', () {
       final failure =
-          GraphqlFailureMapper.fromHttpStatus(400) as NetworkFailure;
-      expect(failure.statusCode, 400);
+          GraphqlFailureMapper.fromHttpStatus(500) as NetworkFailure;
+      expect(failure.statusCode, 500);
+      expect(failure.isRetryable, isTrue);
       expect(failure.message, 'GraphQL request failed');
+    });
+
+    test('a 400 without a GraphQL error is a non-retryable client failure', () {
+      final failure = GraphqlFailureMapper.fromHttpStatus(400);
+      expect(failure, isA<UnexpectedFailure>());
+      expect(failure.isRetryable, isFalse);
+      expect(failure.message, 'GraphQL request failed');
+    });
+
+    test('a 422 without a GraphQL error is a non-retryable client failure', () {
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        422,
+        message: 'bad arguments',
+      );
+      expect(failure, isA<UnexpectedFailure>());
+      expect(failure.isRetryable, isFalse);
+      expect(failure.message, 'bad arguments');
+    });
+
+    test('a 400 carrying UNAUTHENTICATED refines to unauthenticated', () {
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        400,
+        errors: <GraphqlError>[
+          const GraphqlError(
+            message: 'who are you',
+            extensions: <String, Object?>{'code': 'UNAUTHENTICATED'},
+          ),
+        ],
+      );
+      expect(failure, isA<UnauthenticatedFailure>());
+      expect(failure.code, 'UNAUTHENTICATED');
+      expect(failure.isRetryable, isFalse);
+    });
+
+    test('a 400 carrying FORBIDDEN refines to policy denied', () {
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        400,
+        errors: <GraphqlError>[
+          const GraphqlError(
+            message: 'nope',
+            extensions: <String, Object?>{'code': 'FORBIDDEN'},
+          ),
+        ],
+      );
+      expect(failure, isA<PolicyDeniedFailure>());
+      expect(failure.isRetryable, isFalse);
+    });
+
+    test('a 500 carrying UNAUTHENTICATED is not retryable', () {
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        500,
+        errors: <GraphqlError>[
+          const GraphqlError(
+            message: 'who',
+            extensions: <String, Object?>{'code': 'UNAUTHENTICATED'},
+          ),
+        ],
+      );
+      expect(failure, isA<UnauthenticatedFailure>());
+      expect(failure.isRetryable, isFalse);
+    });
+
+    test('a 400 carrying INTERNAL_SERVER_ERROR stays retryable', () {
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        400,
+        errors: <GraphqlError>[
+          const GraphqlError(
+            message: 'boom',
+            extensions: <String, Object?>{'code': 'INTERNAL_SERVER_ERROR'},
+          ),
+        ],
+      ) as NetworkFailure;
+      expect(failure.isRetryable, isTrue);
+      expect(failure.statusCode, 400);
+    });
+
+    test('client validation codes are not retryable', () {
+      for (final code in <String>[
+        'GRAPHQL_VALIDATION_FAILED',
+        'GRAPHQL_PARSE_FAILED',
+        'BAD_USER_INPUT',
+      ]) {
+        final failure = GraphqlFailureMapper.fromHttpStatus(
+          400,
+          errors: <GraphqlError>[
+            GraphqlError(
+              message: 'bad',
+              extensions: <String, Object?>{'code': code},
+            ),
+          ],
+        );
+        expect(failure.isRetryable, isFalse, reason: code);
+        expect(failure.code, code, reason: code);
+      }
+    });
+
+    test('a 400 with an unknown GraphQL code stays a non-retryable client '
+        'failure', () {
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        400,
+        errors: <GraphqlError>[
+          const GraphqlError(
+            message: 'weird',
+            extensions: <String, Object?>{'code': 'WEIRD'},
+          ),
+        ],
+      );
+      expect(failure, isA<UnexpectedFailure>());
+      expect(failure.isRetryable, isFalse);
+      expect(failure.code, 'WEIRD');
+      expect(failure.message, contains('weird'));
     });
 
     test('a graphql message is folded into the detail', () {
@@ -246,6 +375,9 @@ void main() {
         'INTERNAL_SERVER_ERROR': isA<NetworkFailure>(),
         'BAD_GATEWAY': isA<NetworkFailure>(),
         'SERVICE_UNAVAILABLE': isA<NetworkFailure>(),
+        'GRAPHQL_VALIDATION_FAILED': isA<UnexpectedFailure>(),
+        'GRAPHQL_PARSE_FAILED': isA<UnexpectedFailure>(),
+        'BAD_USER_INPUT': isA<UnexpectedFailure>(),
       };
       for (final entry in cases.entries) {
         final failure = GraphqlFailureMapper.fromGraphqlErrors(<GraphqlError>[
