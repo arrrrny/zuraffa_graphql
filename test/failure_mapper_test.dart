@@ -4,6 +4,21 @@ import 'package:test/test.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
+/// Formats [at] as an RFC 7231 `IMF-fixdate`, e.g. `Sun, 06 Nov 1994 08:49:37
+/// GMT` - the format a real HTTP server sends in `Retry-After`.
+String _imfFixdate(DateTime at) {
+  const weekdays = <String>['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const months = <String>[
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  final utc = at.toUtc();
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${weekdays[utc.weekday - 1]}, ${two(utc.day)} '
+      '${months[utc.month - 1]} ${utc.year} ${two(utc.hour)}:${two(utc.minute)}:'
+      '${two(utc.second)} GMT';
+}
+
 void main() {
   group('GraphqlFailureMapper.fromHttpStatus', () {
     final requestUri = Uri.parse('https://api.example.com/graphql');
@@ -66,6 +81,46 @@ void main() {
       ) as RateLimitFailure;
       expect(failure.retryAfter, isNotNull);
       expect(failure.retryAfter!.inSeconds, greaterThanOrEqualTo(28));
+    });
+
+    test('429 parses an IMF-fixdate (RFC 7231) Retry-After', () {
+      final at = DateTime.now().toUtc().add(const Duration(seconds: 30));
+      final failure = GraphqlFailureMapper.fromHttpStatus(
+        429,
+        headers: <String, String>{'retry-after': _imfFixdate(at)},
+      ) as RateLimitFailure;
+      expect(failure.retryAfter, isNotNull);
+      expect(failure.retryAfter!.inSeconds, greaterThanOrEqualTo(28));
+    });
+
+    test('parses RFC 850 and asctime Retry-After dates', () {
+      expect(
+        GraphqlFailureMapper.retryAfter(<String, String>{
+          'retry-after': 'Sunday, 06-Nov-94 08:49:37 GMT',
+        }),
+        Duration.zero,
+      );
+      expect(
+        GraphqlFailureMapper.retryAfter(<String, String>{
+          'retry-after': 'Sun Nov  6 08:49:37 1994',
+        }),
+        Duration.zero,
+      );
+    });
+
+    test('matches the Retry-After header case-insensitively', () {
+      expect(
+        GraphqlFailureMapper.retryAfter(<String, String>{'Retry-After': '7'}),
+        const Duration(seconds: 7),
+      );
+      expect(
+        GraphqlFailureMapper.retryAfter(<String, String>{
+          'RETRY-AFTER': _imfFixdate(
+            DateTime.now().toUtc().add(const Duration(seconds: 30)),
+          ),
+        })!.inSeconds,
+        greaterThanOrEqualTo(28),
+      );
     });
 
     test('a Retry-After in the past clamps to zero', () {
