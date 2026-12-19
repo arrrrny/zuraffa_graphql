@@ -120,6 +120,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
   bool _closed = false;
   int _nextId = 0;
   int _reconnectAttempts = 0;
+  bool _reconnecting = false;
   final Map<String, _ActiveSubscription> _active =
       <String, _ActiveSubscription>{};
   final Map<String, Completer<Result<GraphqlWireResponse, AppFailure>>> _unary =
@@ -246,6 +247,12 @@ final class WsGraphqlTransport implements GraphqlTransport {
           unawaited(controller.close());
           return;
         }
+        final abort = context.abortFailure;
+        if (abort != null) {
+          controller.add(Err(abort));
+          unawaited(controller.close());
+          return;
+        }
         final connected = await _ensureConnected(context);
         // The listener may cancel while the handshake is in flight; the
         // continuation must not register an entry (or send anything) for a
@@ -263,6 +270,14 @@ final class WsGraphqlTransport implements GraphqlTransport {
           controller.add(
             Err(AppFailure.unexpected(message: 'WsGraphqlTransport is closed')),
           );
+          unawaited(controller.close());
+          return;
+        }
+        // The context may have aborted while the handshake was in flight; do
+        // not register an entry or send a frame for an operation nobody owns.
+        final abortAfterConnect = context.abortFailure;
+        if (abortAfterConnect != null) {
+          controller.add(Err(abortAfterConnect));
           unawaited(controller.close());
           return;
         }
@@ -555,40 +570,49 @@ final class WsGraphqlTransport implements GraphqlTransport {
   }
 
   Future<void> _reconnect() async {
-    while (!_closed &&
-        _active.isNotEmpty &&
-        _reconnectAttempts < maxReconnectAttempts) {
-      _reconnectAttempts++;
-      await clock.sleep(reconnectBackoff * _reconnectAttempts);
-      if (_closed || _active.isEmpty) return;
-      final context = _active.values.first.context;
-      final connected = await _ensureConnected(context);
-      if (connected.isOk) {
-        _reconnectAttempts = 0;
-        for (final active in _active.values) {
-          _send(<String, Object?>{
-            'id': active.id,
-            'type': 'subscribe',
-            'payload': active.request.toJson(),
-          });
+    // Socket loss while a reconnect attempt is in flight must join the running
+    // loop, not start a parallel one: two loops race on _reconnectAttempts,
+    // _socket and _connecting and exhaust the attempt budget twice as fast.
+    if (_reconnecting) return;
+    _reconnecting = true;
+    try {
+      while (!_closed &&
+          _active.isNotEmpty &&
+          _reconnectAttempts < maxReconnectAttempts) {
+        _reconnectAttempts++;
+        await clock.sleep(reconnectBackoff * _reconnectAttempts);
+        if (_closed || _active.isEmpty) return;
+        final context = _active.values.first.context;
+        final connected = await _ensureConnected(context);
+        if (connected.isOk) {
+          _reconnectAttempts = 0;
+          for (final active in _active.values) {
+            _send(<String, Object?>{
+              'id': active.id,
+              'type': 'subscribe',
+              'payload': active.request.toJson(),
+            });
+          }
+          return;
         }
-        return;
+        final abort = context.abortFailure;
+        if (abort != null) {
+          // A cancelled context, an elapsed deadline or an exhausted budget is
+          // a decision, not a transient: another attempt cannot change it.
+          _failActive(abort);
+          return;
+        }
       }
-      final abort = context.abortFailure;
-      if (abort != null) {
-        // A cancelled context, an elapsed deadline or an exhausted budget is
-        // a decision, not a transient: another attempt cannot change it.
-        _failActive(abort);
-        return;
-      }
+      if (_active.isEmpty) return;
+      _failActive(
+        AppFailure.network(
+          message: 'GraphQL WebSocket reconnect attempts exhausted',
+          reason: NetworkFailureReason.reset,
+        ),
+      );
+    } finally {
+      _reconnecting = false;
     }
-    if (_active.isEmpty) return;
-    _failActive(
-      AppFailure.network(
-        message: 'GraphQL WebSocket reconnect attempts exhausted',
-        reason: NetworkFailureReason.reset,
-      ),
-    );
   }
 
   /// Settles every active subscription with [failure].
