@@ -92,6 +92,20 @@ final class GraphqlClient implements GraphqlPort {
       try {
         decoded = operation.decodeData(data);
       } catch (error, stackTrace) {
+        if (wire.errors.isNotEmpty) {
+          return Err(
+            GraphqlFailureMapper.fromGraphqlErrors(
+              wire.errors,
+              statusCode: wire.statusCode,
+            ),
+          );
+        }
+        final status = wire.statusCode;
+        if (status != null && status >= 400) {
+          return Err(
+            GraphqlFailureMapper.fromHttpStatus(status, message: '$error'),
+          );
+        }
         return Err(GraphqlFailureMapper.fromException(error, stackTrace));
       }
       switch (decoded) {
