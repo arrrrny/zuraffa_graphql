@@ -2,12 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:zorphy_annotation/zorphy_annotation.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 
+import '../cancellation.dart';
 import '../failure/graphql_failure_mapper.dart';
 import '../wire/graphql_error.dart';
 import '../wire/graphql_request.dart';
 import '../wire/graphql_response.dart';
+import '../wire/graphql_wire_decoding.dart';
 import 'graphql_transport.dart';
 import 'persisted_query.dart';
 
@@ -102,14 +105,14 @@ final class HttpGraphqlTransport implements GraphqlTransport {
     if (abort != null) return Err(abort);
 
     final abortTrigger = Completer<void>();
-    // `addCancelListener` is the detachable registration the token documents
-    // for exactly this shape: a request attaches for its own lifetime and
-    // detaches when it settles, so a long-lived token never accumulates
-    // listeners from short-lived requests.
-    // ignore: invalid_use_of_internal_member
-    final detach = context.cancellation.addCancelListener(() {
-      if (!abortTrigger.isCompleted) abortTrigger.complete();
-    });
+    // The request-scoped child token releases this callback from the parent
+    // token when the request ends (see CancellationScope).
+    final cancellation = CancellationScope(context);
+    unawaited(
+      cancellation.signal.then((_) {
+        if (!abortTrigger.isCompleted) abortTrigger.complete();
+      }),
+    );
     Timer? deadlineTimer;
     final deadline = context.deadline;
     if (deadline != null) {
@@ -168,15 +171,32 @@ final class HttpGraphqlTransport implements GraphqlTransport {
           ),
         );
       }
-      try {
-        return Ok(
-          GraphqlWireResponse.fromJson(
-            decoded,
-            headers: headers,
+      if (decoded is! Map) {
+        return Err(
+          AppFailure.network(
+            message:
+                'A GraphQL response must be a JSON object, '
+                'got ${decoded.runtimeType}',
             statusCode: status,
+            requestUri: endpoint,
+            reason: NetworkFailureReason.protocol,
           ),
         );
-      } on FormatException catch (error) {
+      }
+      final wire = <String, Object?>{
+        for (final entry in decoded.entries) entry.key.toString(): entry.value,
+      };
+      try {
+        // Inbound payloads are decoded tolerantly: a server may add keys this
+        // driver does not model (incremental-delivery fields, vendor error
+        // keys), and an unknown key must not fail an otherwise valid
+        // response. Strict mode is for data this package produces.
+        final response = GraphqlWireResponse.fromWire(
+          normalizeInboundResponse(wire),
+          mode: ZorphyWireMode.tolerant,
+        ).getOrThrow();
+        return Ok(response.copyWith(headers: headers, statusCode: status));
+      } on StateError catch (error) {
         return Err(
           AppFailure.network(
             message: error.message,
@@ -197,7 +217,7 @@ final class HttpGraphqlTransport implements GraphqlTransport {
       return Err(GraphqlFailureMapper.fromException(error, stackTrace));
     } finally {
       deadlineTimer?.cancel();
-      detach();
+      cancellation.dispose();
     }
   }
 
@@ -216,7 +236,7 @@ final class HttpGraphqlTransport implements GraphqlTransport {
     for (final entry in request.headers.entries) {
       headers[entry.key.toLowerCase()] = entry.value;
     }
-    final payload = request.toJson();
+    final payload = request.toWire();
     if (persistedQueries) {
       payload['extensions'] = <String, Object?>{
         ...request.extensions,
@@ -284,7 +304,9 @@ final class HttpGraphqlTransport implements GraphqlTransport {
       if (decoded is! Map) return const <GraphqlError>[];
       final errors = decoded['errors'];
       if (errors is! List) return const <GraphqlError>[];
-      return errors.map(GraphqlError.fromJson).toList(growable: false);
+      return <GraphqlError>[
+        for (final entry in errors) decodeErrorEntry(entry),
+      ];
     } on FormatException {
       return const <GraphqlError>[];
     }

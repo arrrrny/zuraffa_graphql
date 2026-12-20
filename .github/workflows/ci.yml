@@ -49,6 +49,26 @@ jobs:
       - name: Package hygiene (publish dry run)
         run: dart pub publish --dry-run
 
+  proof:
+    runs-on: ubuntu-latest
+    steps:
+      # The TDD audit walks this branch's commits, so it needs the base
+      # branch's history, not checkout's default single-commit fetch.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: Resolve dependencies
+        run: dart pub get
+      - name: Activate the Zuraffa toolchain
+        run: dart pub global activate zuraffa_codegen 8.0.0-dev.51
+      - name: Proof chain (ZFA boundary rules)
+        run: zfa proof check
+      - name: TDD evidence audit
+        run: zfa tdd verify --branch --base origin/master
+
   mutation:
     # The sweep is the expensive gate: it runs the suite once per mutant. It
     # gates every push to master (and a manual run), sharded so one shard is

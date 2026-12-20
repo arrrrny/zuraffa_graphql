@@ -22,7 +22,7 @@ enum GraphqlOperationKind { query, mutation, subscription }
 /// const productById = GraphqlOperation<Map<String, Object?>, Product>(
 ///   document: 'query Product(\$id: ID!) { product(id: \$id) { id name } }',
 ///   operationName: 'Product',
-///   decodeData: Product.fromJsonBoundary,
+///   decodeData: Product.fromWire,
 /// );
 /// ```
 final class GraphqlOperation<TVariables, TData> {

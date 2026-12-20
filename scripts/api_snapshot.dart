@@ -65,23 +65,38 @@ final class _Snapshot {
     final source = File(path).readAsStringSync();
     final unit = parseString(content: source, path: path).unit;
 
+    // Follow every relative `export` AND `part`: a part carries declarations
+    // that belong to this library (generated members live there), and a
+    // relative re-export carries a whole sibling library that the barrel may
+    // not name itself. `package:` and `dart:` URIs are outside this package.
     final entries = <String>[];
-    for (final directive in unit.directives.whereType<ExportDirective>()) {
-      final uri = directive.uri.stringValue;
-      if (uri == null || !uri.startsWith('src/')) continue;
+    for (final directive in unit.directives) {
+      final String? uri;
+      if (directive is ExportDirective) {
+        uri = directive.uri.stringValue;
+      } else if (directive is PartDirective) {
+        uri = directive.uri.stringValue;
+      } else {
+        continue;
+      }
+      if (uri == null || _isAbsolute(uri)) continue;
       final exported = _resolve(path, uri);
       if (exported != null) entries.add(exported);
     }
 
     _libraries.add('${'=' * 78}\n# $path\n${'=' * 78}');
     for (final declaration in unit.declarations) {
-      _libraries.add(_declaration(declaration));
+      final rendered = _declaration(declaration);
+      if (rendered != null) _libraries.add(rendered);
     }
     for (final entry in entries) {
       _libraries.add('');
       addLibrary(entry);
     }
   }
+
+  bool _isAbsolute(String uri) =>
+      uri.startsWith('dart:') || uri.startsWith('package:');
 
   String? _resolve(String from, String uri) {
     final base = from.substring(0, from.lastIndexOf('/'));
@@ -99,7 +114,9 @@ final class _Snapshot {
     return File(path).existsSync() ? path : null;
   }
 
-  String _declaration(CompilationUnitMember declaration) {
+  String? _declaration(CompilationUnitMember declaration) {
+    final name = _declaredName(declaration);
+    if (name != null && name.startsWith('_')) return null;
     if (declaration is ClassDeclaration) {
       final modifiers = <String>[
         if (declaration.abstractKeyword != null) 'abstract',
@@ -150,6 +167,24 @@ final class _Snapshot {
       return '$name = ${declaration.type.toSource()};';
     }
     return declaration.toSource().split('\n').first;
+  }
+
+  /// The top-level name [declaration] declares, when it has one.
+  String? _declaredName(CompilationUnitMember declaration) {
+    if (declaration is ClassDeclaration) {
+      return declaration.namePart.typeName.lexeme;
+    }
+    if (declaration is EnumDeclaration) {
+      return declaration.namePart.typeName.lexeme;
+    }
+    if (declaration is MixinDeclaration) return declaration.name.lexeme;
+    if (declaration is ExtensionDeclaration) return declaration.name?.lexeme;
+    if (declaration is FunctionDeclaration) return declaration.name.lexeme;
+    if (declaration is TopLevelVariableDeclaration) {
+      return declaration.variables.variables.first.name.lexeme;
+    }
+    if (declaration is GenericTypeAlias) return declaration.name.lexeme;
+    return null;
   }
 
   String _withMembers(String header, Iterable<ClassMember> members) {

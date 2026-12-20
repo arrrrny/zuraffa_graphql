@@ -91,6 +91,8 @@ void main() {
       expect(subscribe['payload'], <String, Object?>{
         'query': 'query { x }',
         'variables': <String, Object?>{'id': 1},
+        // The generated wire codec always writes the extensions map.
+        'extensions': <String, Object?>{},
       });
       final id = subscribe['id'];
 
@@ -323,6 +325,98 @@ void main() {
       );
       final failure = (await future).errorOrNull! as NetworkFailure;
       expect(failure.reason, NetworkFailureReason.protocol);
+      await transport.close();
+    });
+
+    test(
+      'a next payload with a mistyped field is a protocol failure',
+      () async {
+        final socket = FakeGraphqlSocket();
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) => socket,
+        );
+        final future = transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(),
+        );
+        await settle();
+        socket.emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+        await settle();
+        socket.emit(
+          jsonEncode(<String, Object?>{
+            'id': socket.ofType('subscribe').single['id'],
+            'type': 'next',
+            'payload': <String, Object?>{'data': <Object?>[], 'unknownKey': 1},
+          }),
+        );
+        final failure = (await future).errorOrNull! as NetworkFailure;
+        expect(failure.reason, NetworkFailureReason.protocol);
+        expect(failure.message, contains('GraphqlWireResponse'));
+        await transport.close();
+      },
+    );
+
+    test('a next payload with unknown keys still decodes', () async {
+      final socket = FakeGraphqlSocket();
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => socket,
+      );
+      final future = transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      await settle();
+      socket.emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+      await settle();
+      socket.emit(
+        jsonEncode(<String, Object?>{
+          'id': socket.ofType('subscribe').single['id'],
+          'type': 'next',
+          'payload': <String, Object?>{
+            'data': <String, Object?>{'x': 1},
+            'hasNext': true,
+          },
+        }),
+      );
+      expect((await future).valueOrNull!.data, <String, Object?>{'x': 1});
+      await transport.close();
+    });
+
+    test('a malformed error entry in a next payload is kept', () async {
+      final socket = FakeGraphqlSocket();
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => socket,
+      );
+      final future = transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      await settle();
+      socket.emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+      await settle();
+      socket.emit(
+        jsonEncode(<String, Object?>{
+          'id': socket.ofType('subscribe').single['id'],
+          'type': 'next',
+          'payload': <String, Object?>{
+            'data': <String, Object?>{'x': 1},
+            'errors': <Object?>[
+              <String, Object?>{'message': 'ok'},
+              <String, Object?>{'message': 'bad', 'locations': 'oops'},
+              'not-a-map',
+            ],
+          },
+        }),
+      );
+      final wire = (await future).valueOrNull!;
+      expect(wire.data, <String, Object?>{'x': 1});
+      expect(wire.errors, hasLength(3));
+      expect(wire.errors.first.message, 'ok');
+      expect(wire.errors[1].message, contains('Malformed GraphQL error'));
+      expect(wire.errors[2].message, contains('Malformed GraphQL error'));
       await transport.close();
     });
 
