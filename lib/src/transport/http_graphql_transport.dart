@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:zorphy_annotation/zorphy_annotation.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 
 import '../failure/graphql_failure_mapper.dart';
@@ -102,14 +103,15 @@ final class HttpGraphqlTransport implements GraphqlTransport {
     if (abort != null) return Err(abort);
 
     final abortTrigger = Completer<void>();
-    // `addCancelListener` is the detachable registration the token documents
-    // for exactly this shape: a request attaches for its own lifetime and
-    // detaches when it settles, so a long-lived token never accumulates
-    // listeners from short-lived requests.
-    // ignore: invalid_use_of_internal_member
-    final detach = context.cancellation.addCancelListener(() {
-      if (!abortTrigger.isCompleted) abortTrigger.complete();
-    });
+    // The kernel exposes cancellation as the public `onCancel` future; there
+    // is no public detachable registration (`addCancelListener` is
+    // `@internal`), so the listener stays on the token. A request-scoped child
+    // token releases it with the request.
+    unawaited(
+      context.cancellation.onCancel.then((_) {
+        if (!abortTrigger.isCompleted) abortTrigger.complete();
+      }),
+    );
     Timer? deadlineTimer;
     final deadline = context.deadline;
     if (deadline != null) {
@@ -168,15 +170,28 @@ final class HttpGraphqlTransport implements GraphqlTransport {
           ),
         );
       }
-      try {
-        return Ok(
-          GraphqlWireResponse.fromJson(
-            decoded,
-            headers: headers,
+      if (decoded is! Map) {
+        return Err(
+          AppFailure.network(
+            message:
+                'A GraphQL response must be a JSON object, '
+                'got ${decoded.runtimeType}',
             statusCode: status,
+            requestUri: endpoint,
+            reason: NetworkFailureReason.protocol,
           ),
         );
-      } on FormatException catch (error) {
+      }
+      final wire = <String, Object?>{
+        for (final entry in decoded.entries) entry.key.toString(): entry.value,
+      };
+      try {
+        final response = GraphqlWireResponse.fromWire(
+          wire,
+          mode: ZorphyWireMode.strict,
+        ).getOrThrow();
+        return Ok(response.copyWith(headers: headers, statusCode: status));
+      } on StateError catch (error) {
         return Err(
           AppFailure.network(
             message: error.message,
@@ -197,7 +212,6 @@ final class HttpGraphqlTransport implements GraphqlTransport {
       return Err(GraphqlFailureMapper.fromException(error, stackTrace));
     } finally {
       deadlineTimer?.cancel();
-      detach();
     }
   }
 
@@ -216,7 +230,7 @@ final class HttpGraphqlTransport implements GraphqlTransport {
     for (final entry in request.headers.entries) {
       headers[entry.key.toLowerCase()] = entry.value;
     }
-    final payload = request.toJson();
+    final payload = request.toWire();
     if (persistedQueries) {
       payload['extensions'] = <String, Object?>{
         ...request.extensions,
@@ -284,7 +298,18 @@ final class HttpGraphqlTransport implements GraphqlTransport {
       if (decoded is! Map) return const <GraphqlError>[];
       final errors = decoded['errors'];
       if (errors is! List) return const <GraphqlError>[];
-      return errors.map(GraphqlError.fromJson).toList(growable: false);
+      final parsed = <GraphqlError>[];
+      for (final entry in errors) {
+        if (entry is! Map) continue;
+        final wire = <String, Object?>{
+          for (final field in entry.entries) field.key.toString(): field.value,
+        };
+        final result = GraphqlError.fromWire(wire);
+        if (result case BoundaryOk<GraphqlError>(:final value)) {
+          parsed.add(value);
+        }
+      }
+      return parsed;
     } on FormatException {
       return const <GraphqlError>[];
     }

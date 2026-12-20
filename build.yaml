@@ -1,0 +1,14 @@
+# Enable Zorphy's colocated `*.zorphy.dart` builder for this package.
+# The builder emits `build_to: source` outputs next to their libraries, so the
+# wire archetypes in lib/src/wire keep their generated parts beside them.
+# `source_gen|combining_builder` is disabled so its auto-applied combiner
+# cannot claim the same `.g.dart` files.
+targets:
+  $default:
+    builders:
+      zorphy:zorphy:
+        enabled: true
+        generate_for:
+          - lib/**
+      source_gen|combining_builder:
+        enabled: false

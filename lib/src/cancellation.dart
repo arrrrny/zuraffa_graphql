@@ -2,22 +2,13 @@ import 'dart:async';
 
 import 'package:zuraffa_core/zuraffa_core.dart';
 
-/// A detachable cancellation signal for one in-flight operation.
-typedef CancellationSignal = ({Future<void> cancelled, void Function() detach});
-
-/// Observes [context]'s cancellation token with a registration that can be
-/// detached.
+/// Observes [context]'s cancellation token.
 ///
-/// The token documents `addCancelListener` for exactly this shape - a caller
-/// attaches for its own lifetime and detaches when it settles - so a
-/// long-lived token never accumulates listeners from short-lived requests.
-/// `onCancel` cannot be used instead: its completer has no removal, so every
-/// settled request would leak one on the token.
-CancellationSignal cancellationSignal(ZfaContext context) {
-  final completer = Completer<void>();
-  // ignore: invalid_use_of_internal_member
-  final detach = context.cancellation.addCancelListener(() {
-    if (!completer.isCompleted) completer.complete();
-  });
-  return (cancelled: completer.future, detach: detach);
-}
+/// The kernel exposes cancellation as the public
+/// [CancellationToken.onCancel] future; it has no public detachable
+/// registration (`addCancelListener` is `@internal`), so a listener cannot be
+/// withdrawn. On a token that is never cancelled each caller leaves one
+/// pending callback behind, bounded by the token's lifetime - and a
+/// request-scoped child token releases them with the request.
+Future<void> cancellationSignal(ZfaContext context) =>
+    context.cancellation.onCancel;

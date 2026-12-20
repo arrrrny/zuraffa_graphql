@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:web_socket_channel/web_socket_channel.dart';
+import 'package:zorphy_annotation/zorphy_annotation.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 
 import '../cancellation.dart';
@@ -121,8 +122,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
   GraphqlWebSocket? _socket;
   // The subscription is cancelled in close() and _disconnect(); the field
   // holds it across those methods, so the linter cannot see the cancel.
-  // ignore: cancel_subscriptions
-  StreamSubscription<dynamic>? _socketSubscription;
+  StreamSubscription<Object?>? _socketSubscription;
   Completer<void>? _ack;
   Future<Result<void, AppFailure>>? _connecting;
   bool _acked = false;
@@ -165,7 +165,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
     final sent = _send(<String, Object?>{
       'id': id,
       'type': 'subscribe',
-      'payload': request.toJson(),
+      'payload': request.toWire(),
     });
     if (!sent) {
       // The socket was lost between the connection check and this write, and
@@ -199,7 +199,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
 
     final result = await Future.any<Result<GraphqlWireResponse, AppFailure>>([
       completer.future,
-      signal.cancelled.then(
+      signal.then(
         (_) => Err<GraphqlWireResponse, AppFailure>(
           // The signal only fires when the context's token is cancelled, so
           // an abort failure always exists here.
@@ -207,7 +207,6 @@ final class WsGraphqlTransport implements GraphqlTransport {
         ),
       ),
     ]);
-    signal.detach();
     deadlineTimer?.cancel();
     if (_unary.remove(id) != null) {
       _send(<String, Object?>{'id': id, 'type': 'complete'});
@@ -223,13 +222,10 @@ final class WsGraphqlTransport implements GraphqlTransport {
     late final StreamController<Result<GraphqlWireResponse, AppFailure>>
     controller;
     String? id;
-    CancellationSignal? signal;
     Timer? deadlineTimer;
     var cancelled = false;
 
     void release() {
-      signal?.detach();
-      signal = null;
       deadlineTimer?.cancel();
       deadlineTimer = null;
     }
@@ -292,13 +288,12 @@ final class WsGraphqlTransport implements GraphqlTransport {
         _send(<String, Object?>{
           'id': id,
           'type': 'subscribe',
-          'payload': request.toJson(),
+          'payload': request.toWire(),
         });
         // A live subscription observes its context for its whole life: a
         // cancel or an elapsed deadline after the handshake still ends it.
         final attached = cancellationSignal(context);
-        signal = attached;
-        unawaited(attached.cancelled.then((_) => fail(context.abortFailure!)));
+        unawaited(attached.then((_) => fail(context.abortFailure!)));
         final deadline = context.deadline;
         if (deadline != null) {
           final remaining = deadline.difference(context.clock.now);
@@ -346,9 +341,8 @@ final class WsGraphqlTransport implements GraphqlTransport {
         AppFailure.cancelled(message: 'WsGraphqlTransport closed'),
       );
     }
-    final subscription = _socketSubscription;
+    await _socketSubscription?.cancel();
     _socketSubscription = null;
-    await subscription?.cancel();
     final socket = _socket;
     _socket = null;
     await socket?.close();
@@ -418,14 +412,11 @@ final class WsGraphqlTransport implements GraphqlTransport {
             provider(),
             // The signal only fires when the token is cancelled, so an abort
             // failure always exists here.
-            providerSignal.cancelled.then<Object?>(
-              (_) => context.abortFailure!,
-            ),
+            providerSignal.then<Object?>((_) => context.abortFailure!),
             providerTimeout.future,
           ]);
         } finally {
           providerTimer.cancel();
-          providerSignal.detach();
         }
         if (resolved is AppFailure) {
           await _disconnect();
@@ -460,11 +451,10 @@ final class WsGraphqlTransport implements GraphqlTransport {
         ack.future.then<Object?>((_) => const _Acked()),
         // The signal only fires when the token is cancelled, so an abort
         // failure always exists here.
-        signal.cancelled.then<Object?>((_) => context.abortFailure!),
+        signal.then<Object?>((_) => context.abortFailure!),
         timeout.future,
       ]);
       timer.cancel();
-      signal.detach();
       if (outcome is AppFailure) {
         _ack = null;
         await _disconnect();
@@ -479,7 +469,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
     }
   }
 
-  void _handleMessage(dynamic raw) {
+  void _handleMessage(Object? raw) {
     if (raw is! String) return;
     final Object? decoded;
     try {
@@ -552,9 +542,27 @@ final class WsGraphqlTransport implements GraphqlTransport {
   }
 
   Result<GraphqlWireResponse, AppFailure> _wireOf(Object? payload) {
+    if (payload is! Map) {
+      return Err(
+        AppFailure.network(
+          message:
+              'A GraphQL response must be a JSON object, '
+              'got ${payload.runtimeType}',
+          reason: NetworkFailureReason.protocol,
+        ),
+      );
+    }
+    final wire = <String, Object?>{
+      for (final entry in payload.entries) entry.key.toString(): entry.value,
+    };
     try {
-      return Ok(GraphqlWireResponse.fromJson(payload));
-    } on FormatException catch (error) {
+      return Ok(
+        GraphqlWireResponse.fromWire(
+          wire,
+          mode: ZorphyWireMode.strict,
+        ).getOrThrow(),
+      );
+    } on StateError catch (error) {
       return Err(
         AppFailure.network(
           message: error.message,
@@ -578,11 +586,27 @@ final class WsGraphqlTransport implements GraphqlTransport {
   }
 
   List<GraphqlError> _errorsOf(Object? payload) {
-    if (payload is List) return payload.map(GraphqlError.fromJson).toList();
-    if (payload is Map && payload['errors'] is List) {
-      return (payload['errors'] as List).map(GraphqlError.fromJson).toList();
+    final Object? entries;
+    if (payload is List) {
+      entries = payload;
+    } else if (payload is Map) {
+      entries = payload['errors'];
+    } else {
+      entries = null;
     }
-    return const <GraphqlError>[];
+    if (entries is! List) return const <GraphqlError>[];
+    final parsed = <GraphqlError>[];
+    for (final entry in entries) {
+      if (entry is! Map) continue;
+      final wire = <String, Object?>{
+        for (final field in entry.entries) field.key.toString(): field.value,
+      };
+      final result = GraphqlError.fromWire(wire);
+      if (result case BoundaryOk<GraphqlError>(:final value)) {
+        parsed.add(value);
+      }
+    }
+    return parsed;
   }
 
   /// Sends [message], reporting whether it reached the socket.
@@ -649,7 +673,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
             _send(<String, Object?>{
               'id': active.id,
               'type': 'subscribe',
-              'payload': active.request.toJson(),
+              'payload': active.request.toWire(),
             });
           }
           if (_socket != null) return;
@@ -706,9 +730,8 @@ final class WsGraphqlTransport implements GraphqlTransport {
   }
 
   Future<void> _disconnect() async {
-    final subscription = _socketSubscription;
+    await _socketSubscription?.cancel();
     _socketSubscription = null;
-    await subscription?.cancel();
     final socket = _socket;
     _socket = null;
     _acked = false;

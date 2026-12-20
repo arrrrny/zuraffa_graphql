@@ -161,6 +161,28 @@ void main() {
       await transport.close();
     });
 
+    test(
+      'a wire that fails the strict boundary is a protocol failure',
+      () async {
+        final transport = HttpGraphqlTransport(
+          endpoint: _endpoint,
+          client: _FakeHttpClient(
+            (request) async =>
+                _jsonResponse(<String, Object?>{'data': <Object?>[]}),
+          ),
+        );
+        final result = await transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(),
+        );
+        final failure = result.errorOrNull! as NetworkFailure;
+        expect(failure.reason, NetworkFailureReason.protocol);
+        expect(failure.message, contains('GraphqlWireResponse'));
+        expect(failure.statusCode, 200);
+        await transport.close();
+      },
+    );
+
     test('a 3xx status is an HTTP failure, never a decoded body', () async {
       final transport = HttpGraphqlTransport(
         endpoint: _endpoint,

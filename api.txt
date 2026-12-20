@@ -180,30 +180,19 @@ final class _ActiveSubscription
 ==============================================================================
 # lib/src/wire/graphql_error.dart
 ==============================================================================
-final class GraphqlError
-  GraphqlError({required this.message, this.path = const <Object?>[], this.locations = const <GraphqlSourceLocation>[], this.extensions = const <String, Object?>{}});
+abstract class $GraphqlError
   String message;
   List<Object?> path;
-  List<GraphqlSourceLocation> locations;
+  List<$GraphqlSourceLocation> locations;
   Map<String, Object?> extensions;
+  $GraphqlError({required this.message, this.path = const <Object?>[], this.locations = const <$GraphqlSourceLocation>[], this.extensions = const <String, Object?>{}});
+extension GraphqlErrorX on GraphqlError
   String? get code;
-  factory GraphqlError.fromJson(Object? json);
-  Map<String, Object?> toJson();
-  String toString();
-final class GraphqlSourceLocation
-  GraphqlSourceLocation({required this.line, required this.column});
-  factory GraphqlSourceLocation.fromJson(Object? json);
-  int line;
-  int column;
-  Map<String, Object?> toJson();
-  bool ==(Object other);
-  int get hashCode;
 
 ==============================================================================
 # lib/src/wire/graphql_request.dart
 ==============================================================================
-final class GraphqlRequest
-  GraphqlRequest({required this.document, this.operationName, this.kind = GraphqlOperationKind.query, this.variables = const <String, Object?>{}, this.headers = const <String, String>{}, this.extensions = const <String, Object?>{}, this.uploads = const <GraphqlUpload>[], this.idempotent = true});
+abstract class $GraphqlRequest
   String document;
   String? operationName;
   GraphqlOperationKind kind;
@@ -212,21 +201,20 @@ final class GraphqlRequest
   Map<String, Object?> extensions;
   List<GraphqlUpload> uploads;
   bool idempotent;
-  GraphqlRequest copyWith({String? document, String? operationName, GraphqlOperationKind? kind, Map<String, Object?>? variables, Map<String, String>? headers, Map<String, Object?>? extensions, List<GraphqlUpload>? uploads, bool? idempotent});
-  Map<String, Object?> toJson();
+  $GraphqlRequest({required this.document, this.operationName, this.kind = GraphqlOperationKind.query, this.variables = const <String, Object?>{}, this.headers = const <String, String>{}, this.extensions = const <String, Object?>{}, this.uploads = const <GraphqlUpload>[], this.idempotent = true});
 
 ==============================================================================
 # lib/src/wire/graphql_response.dart
 ==============================================================================
-final class GraphqlWireResponse
-  GraphqlWireResponse({this.data, this.errors = const <GraphqlError>[], this.extensions = const <String, Object?>{}, this.headers = const <String, String>{}, this.statusCode});
+abstract class $GraphqlWireResponse
   Map<String, Object?>? data;
-  List<GraphqlError> errors;
+  List<$GraphqlError> errors;
   Map<String, Object?> extensions;
   Map<String, String> headers;
   int? statusCode;
+  $GraphqlWireResponse({this.data, this.errors = const <$GraphqlError>[], this.extensions = const <String, Object?>{}, this.headers = const <String, String>{}, this.statusCode});
+extension GraphqlWireResponseX on GraphqlWireResponse
   bool get hasErrors;
-  factory GraphqlWireResponse.fromJson(Object? json, {Map<String, String> headers = const <String, String>{}, int? statusCode});
 final class GraphqlResponseEnvelope<T>
   GraphqlResponseEnvelope({this.data, this.errors = const <GraphqlError>[], this.extensions = const <String, Object?>{}, this.headers = const <String, String>{}, this.statusCode});
   T? data;
@@ -240,11 +228,11 @@ final class GraphqlResponseEnvelope<T>
 ==============================================================================
 # lib/src/wire/graphql_upload.dart
 ==============================================================================
-final class GraphqlUpload
-  GraphqlUpload({required this.path, required this.bytes, this.filename = 'file'});
+abstract class $GraphqlUpload
   String path;
   List<int> bytes;
   String filename;
+  $GraphqlUpload({required this.path, required this.bytes, this.filename = 'file'});
 ==============================================================================
 # lib/testing.dart
 ==============================================================================
