@@ -22,6 +22,7 @@ Zuraffa 8.0.0-dev.45: zorphy ^3.9.5, zuraffa_core ^8.0.0-dev.45
 - **Sync** -- `GraphqlSyncTransport` implements the kernel `ZfaSyncTransport` over a typed pull/push operation pair.
 - **Testing** -- `package:zuraffa_graphql/testing.dart` ships `FakeGraphqlPort` and `RecordingGraphqlPort`.
 - **Gates** -- strict `analysis_options.yaml`, an `api.txt` snapshot, and CI jobs for security, 100% line coverage and a sharded 100% mutation gate.
+- **`copyWith` sentinel semantics** -- the generated `copyWith` on the wire archetypes treats an explicitly passed `null` as a clear, unlike the hand-written one that kept the old value: `GraphqlRequest.copyWith(operationName: null)` now drops the operation name, with no compile error at the call site. Omit the argument to keep a field (`clearOperationName()` is not needed; `copyWith(operationName: null)` is the clear).
 
 ## 8.0.0-dev.33 - 2026-12-12
 

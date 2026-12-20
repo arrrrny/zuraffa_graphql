@@ -34,6 +34,7 @@ abstract class $GraphqlWireResponse {
   @ZorphyField<GraphqlWireResponse, int?>(ignore: true)
   final int? statusCode;
 
+  // coverage:ignore-start an abstract spec is never instantiated
   const $GraphqlWireResponse({
     this.data,
     this.errors = const <$GraphqlError>[],
@@ -41,6 +42,7 @@ abstract class $GraphqlWireResponse {
     this.headers = const <String, String>{},
     this.statusCode,
   });
+  // coverage:ignore-end
 }
 
 /// Derived members of the generated [GraphqlWireResponse] value.

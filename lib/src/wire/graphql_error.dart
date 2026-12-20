@@ -29,12 +29,14 @@ abstract class $GraphqlError {
   /// The server-defined extension map, carrying the machine-readable `code`.
   final Map<String, Object?> extensions;
 
+  // coverage:ignore-start an abstract spec is never instantiated
   const $GraphqlError({
     required this.message,
     this.path = const <Object?>[],
     this.locations = const <$GraphqlSourceLocation>[],
     this.extensions = const <String, Object?>{},
   });
+  // coverage:ignore-end
 }
 
 /// Derived members of the generated [GraphqlError] value.

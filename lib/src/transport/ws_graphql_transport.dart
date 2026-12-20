@@ -10,6 +10,7 @@ import '../failure/graphql_failure_mapper.dart';
 import '../wire/graphql_error.dart';
 import '../wire/graphql_request.dart';
 import '../wire/graphql_response.dart';
+import '../wire/graphql_wire_decoding.dart';
 import 'graphql_transport.dart';
 
 /// The minimal socket a GraphQL WebSocket transport needs.
@@ -180,7 +181,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
       );
     }
 
-    final signal = cancellationSignal(context);
+    final cancellation = CancellationScope(context);
     Timer? deadlineTimer;
     final deadline = context.deadline;
     if (deadline != null) {
@@ -197,17 +198,22 @@ final class WsGraphqlTransport implements GraphqlTransport {
       );
     }
 
-    final result = await Future.any<Result<GraphqlWireResponse, AppFailure>>([
-      completer.future,
-      signal.then(
-        (_) => Err<GraphqlWireResponse, AppFailure>(
-          // The signal only fires when the context's token is cancelled, so
-          // an abort failure always exists here.
-          context.abortFailure!,
+    final Result<GraphqlWireResponse, AppFailure> result;
+    try {
+      result = await Future.any<Result<GraphqlWireResponse, AppFailure>>([
+        completer.future,
+        cancellation.signal.then(
+          (_) => Err<GraphqlWireResponse, AppFailure>(
+            // The signal only fires when the context's token is cancelled, so
+            // an abort failure always exists here.
+            context.abortFailure!,
+          ),
         ),
-      ),
-    ]);
-    deadlineTimer?.cancel();
+      ]);
+    } finally {
+      deadlineTimer?.cancel();
+      cancellation.dispose();
+    }
     if (_unary.remove(id) != null) {
       _send(<String, Object?>{'id': id, 'type': 'complete'});
     }
@@ -223,11 +229,14 @@ final class WsGraphqlTransport implements GraphqlTransport {
     controller;
     String? id;
     Timer? deadlineTimer;
+    CancellationScope? cancellation;
     var cancelled = false;
 
     void release() {
       deadlineTimer?.cancel();
       deadlineTimer = null;
+      cancellation?.dispose();
+      cancellation = null;
     }
 
     void fail(AppFailure failure) {
@@ -292,8 +301,10 @@ final class WsGraphqlTransport implements GraphqlTransport {
         });
         // A live subscription observes its context for its whole life: a
         // cancel or an elapsed deadline after the handshake still ends it.
-        final attached = cancellationSignal(context);
-        unawaited(attached.then((_) => fail(context.abortFailure!)));
+        // The scope is released with the subscription (see [release]).
+        final scope = CancellationScope(context);
+        cancellation = scope;
+        unawaited(scope.signal.then((_) => fail(context.abortFailure!)));
         final deadline = context.deadline;
         if (deadline != null) {
           final remaining = deadline.difference(context.clock.now);
@@ -395,7 +406,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
       if (provider == null) {
         params = connectionParams;
       } else {
-        final providerSignal = cancellationSignal(context);
+        final providerCancellation = CancellationScope(context);
         final providerTimeout = Completer<Object?>();
         final providerTimer = Timer(ackTimeout, () {
           if (!providerTimeout.isCompleted) {
@@ -412,11 +423,14 @@ final class WsGraphqlTransport implements GraphqlTransport {
             provider(),
             // The signal only fires when the token is cancelled, so an abort
             // failure always exists here.
-            providerSignal.then<Object?>((_) => context.abortFailure!),
+            providerCancellation.signal.then<Object?>(
+              (_) => context.abortFailure!,
+            ),
             providerTimeout.future,
           ]);
         } finally {
           providerTimer.cancel();
+          providerCancellation.dispose();
         }
         if (resolved is AppFailure) {
           await _disconnect();
@@ -436,7 +450,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
       _ack = ack;
       _send(<String, Object?>{'type': 'connection_init', 'payload': params});
 
-      final signal = cancellationSignal(context);
+      final ackCancellation = CancellationScope(context);
       final timeout = Completer<Object?>();
       final timer = Timer(ackTimeout, () {
         if (!timeout.isCompleted) {
@@ -447,14 +461,19 @@ final class WsGraphqlTransport implements GraphqlTransport {
           );
         }
       });
-      final outcome = await Future.any<Object?>([
-        ack.future.then<Object?>((_) => const _Acked()),
-        // The signal only fires when the token is cancelled, so an abort
-        // failure always exists here.
-        signal.then<Object?>((_) => context.abortFailure!),
-        timeout.future,
-      ]);
-      timer.cancel();
+      final Object? outcome;
+      try {
+        outcome = await Future.any<Object?>([
+          ack.future.then<Object?>((_) => const _Acked()),
+          // The signal only fires when the token is cancelled, so an abort
+          // failure always exists here.
+          ackCancellation.signal.then<Object?>((_) => context.abortFailure!),
+          timeout.future,
+        ]);
+      } finally {
+        timer.cancel();
+        ackCancellation.dispose();
+      }
       if (outcome is AppFailure) {
         _ack = null;
         await _disconnect();
@@ -558,8 +577,11 @@ final class WsGraphqlTransport implements GraphqlTransport {
     try {
       return Ok(
         GraphqlWireResponse.fromWire(
-          wire,
-          mode: ZorphyWireMode.strict,
+          // Tolerant for the same reason as the HTTP transport: a server may
+          // add keys this driver does not model, and a malformed error entry
+          // must not fail the whole message.
+          normalizeInboundResponse(wire),
+          mode: ZorphyWireMode.tolerant,
         ).getOrThrow(),
       );
     } on StateError catch (error) {
@@ -595,18 +617,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
       entries = null;
     }
     if (entries is! List) return const <GraphqlError>[];
-    final parsed = <GraphqlError>[];
-    for (final entry in entries) {
-      if (entry is! Map) continue;
-      final wire = <String, Object?>{
-        for (final field in entry.entries) field.key.toString(): field.value,
-      };
-      final result = GraphqlError.fromWire(wire);
-      if (result case BoundaryOk<GraphqlError>(:final value)) {
-        parsed.add(value);
-      }
-    }
-    return parsed;
+    return <GraphqlError>[for (final entry in entries) decodeErrorEntry(entry)];
   }
 
   /// Sends [message], reporting whether it reached the socket.

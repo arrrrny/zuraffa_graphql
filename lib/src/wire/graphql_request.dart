@@ -24,6 +24,10 @@ abstract class $GraphqlRequest {
   final String document;
 
   /// The operation name inside [document], when it carries several.
+  ///
+  /// `copyWith` uses sentinel semantics on this nullable field: passing
+  /// `operationName: null` explicitly clears it, while omitting the argument
+  /// keeps it.
   final String? operationName;
 
   /// The kind of operation this request runs.
@@ -48,6 +52,7 @@ abstract class $GraphqlRequest {
   @ZorphyField<GraphqlRequest, bool>(ignore: true)
   final bool idempotent;
 
+  // coverage:ignore-start an abstract spec is never instantiated
   const $GraphqlRequest({
     required this.document,
     this.operationName,
@@ -58,4 +63,5 @@ abstract class $GraphqlRequest {
     this.uploads = const <GraphqlUpload>[],
     this.idempotent = true,
   });
+  // coverage:ignore-end
 }

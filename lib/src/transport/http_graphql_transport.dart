@@ -5,10 +5,12 @@ import 'package:http/http.dart' as http;
 import 'package:zorphy_annotation/zorphy_annotation.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 
+import '../cancellation.dart';
 import '../failure/graphql_failure_mapper.dart';
 import '../wire/graphql_error.dart';
 import '../wire/graphql_request.dart';
 import '../wire/graphql_response.dart';
+import '../wire/graphql_wire_decoding.dart';
 import 'graphql_transport.dart';
 import 'persisted_query.dart';
 
@@ -103,12 +105,11 @@ final class HttpGraphqlTransport implements GraphqlTransport {
     if (abort != null) return Err(abort);
 
     final abortTrigger = Completer<void>();
-    // The kernel exposes cancellation as the public `onCancel` future; there
-    // is no public detachable registration (`addCancelListener` is
-    // `@internal`), so the listener stays on the token. A request-scoped child
-    // token releases it with the request.
+    // The request-scoped child token releases this callback from the parent
+    // token when the request ends (see CancellationScope).
+    final cancellation = CancellationScope(context);
     unawaited(
-      context.cancellation.onCancel.then((_) {
+      cancellation.signal.then((_) {
         if (!abortTrigger.isCompleted) abortTrigger.complete();
       }),
     );
@@ -186,9 +187,13 @@ final class HttpGraphqlTransport implements GraphqlTransport {
         for (final entry in decoded.entries) entry.key.toString(): entry.value,
       };
       try {
+        // Inbound payloads are decoded tolerantly: a server may add keys this
+        // driver does not model (incremental-delivery fields, vendor error
+        // keys), and an unknown key must not fail an otherwise valid
+        // response. Strict mode is for data this package produces.
         final response = GraphqlWireResponse.fromWire(
-          wire,
-          mode: ZorphyWireMode.strict,
+          normalizeInboundResponse(wire),
+          mode: ZorphyWireMode.tolerant,
         ).getOrThrow();
         return Ok(response.copyWith(headers: headers, statusCode: status));
       } on StateError catch (error) {
@@ -212,6 +217,7 @@ final class HttpGraphqlTransport implements GraphqlTransport {
       return Err(GraphqlFailureMapper.fromException(error, stackTrace));
     } finally {
       deadlineTimer?.cancel();
+      cancellation.dispose();
     }
   }
 
@@ -298,18 +304,9 @@ final class HttpGraphqlTransport implements GraphqlTransport {
       if (decoded is! Map) return const <GraphqlError>[];
       final errors = decoded['errors'];
       if (errors is! List) return const <GraphqlError>[];
-      final parsed = <GraphqlError>[];
-      for (final entry in errors) {
-        if (entry is! Map) continue;
-        final wire = <String, Object?>{
-          for (final field in entry.entries) field.key.toString(): field.value,
-        };
-        final result = GraphqlError.fromWire(wire);
-        if (result case BoundaryOk<GraphqlError>(:final value)) {
-          parsed.add(value);
-        }
-      }
-      return parsed;
+      return <GraphqlError>[
+        for (final entry in errors) decodeErrorEntry(entry),
+      ];
     } on FormatException {
       return const <GraphqlError>[];
     }

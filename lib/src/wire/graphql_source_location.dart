@@ -15,5 +15,7 @@ abstract class $GraphqlSourceLocation {
   /// One-based column number.
   final int column;
 
+  // coverage:ignore-start an abstract spec is never instantiated
   const $GraphqlSourceLocation({required this.line, required this.column});
+  // coverage:ignore-end
 }

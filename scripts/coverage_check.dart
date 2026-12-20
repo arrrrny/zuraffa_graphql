@@ -2,8 +2,11 @@
 //
 // Generated parts (`*.zorphy.dart`, `*.g.dart`) are exempt: they are
 // regenerated output, never hand-edited behaviour, and the fleet's
-// `zci coverage` exempts the same suffixes. Every hand-written lib/ line
-// still has to be hit.
+// `zci coverage` exempts the same suffixes. A hand-written line can be
+// exempted with the `package:coverage` markers (`coverage:ignore-line`,
+// `coverage:ignore-start`/`ignore-end`, `coverage:ignore-file`) - used for
+// members that are declared but unreachable by construction, e.g. an abstract
+// spec's constructor. Every other hand-written lib/ line still has to be hit.
 //
 // Usage: dart run scripts/coverage_check.dart coverage/lcov.info
 //
@@ -14,6 +17,35 @@ import 'dart:io';
 /// Whether [path] is generated output rather than hand-written source.
 bool _isGenerated(String path) =>
     path.endsWith('.zorphy.dart') || path.endsWith('.g.dart');
+
+final Map<String, Set<int>> _ignoredLines = <String, Set<int>>{};
+
+/// Lines of [path] exempted by the `package:coverage` markers:
+/// `coverage:ignore-line`, `coverage:ignore-start`/`ignore-end` and
+/// `coverage:ignore-file`.
+Set<int> _ignored(String path) => _ignoredLines.putIfAbsent(path, () {
+  final file = File(path);
+  if (!file.existsSync()) return const <int>{};
+  final lines = file.readAsLinesSync();
+  if (lines.any((line) => line.contains('coverage:ignore-file'))) {
+    return <int>{for (var number = 1; number <= lines.length; number++) number};
+  }
+  final ignored = <int>{};
+  var inRange = false;
+  for (var index = 0; index < lines.length; index++) {
+    final line = lines[index];
+    if (line.contains('coverage:ignore-start')) {
+      inRange = true;
+    }
+    if (inRange || line.contains('coverage:ignore-line')) {
+      ignored.add(index + 1);
+    }
+    if (line.contains('coverage:ignore-end')) {
+      inRange = false;
+    }
+  }
+  return ignored;
+});
 
 void main(List<String> arguments) {
   if (arguments.length != 1) {
@@ -44,6 +76,10 @@ void main(List<String> arguments) {
       final parts = line.substring(3).split(',');
       final number = int.parse(parts[0]);
       final hits = int.parse(parts[1]);
+      if (currentFile != null && _ignored(currentFile).contains(number)) {
+        exempted++;
+        continue;
+      }
       total++;
       if (hits > 0) {
         hit++;

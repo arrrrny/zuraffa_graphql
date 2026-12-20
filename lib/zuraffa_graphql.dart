@@ -21,4 +21,5 @@ export 'src/transport/ws_graphql_transport.dart';
 export 'src/wire/graphql_error.dart';
 export 'src/wire/graphql_request.dart';
 export 'src/wire/graphql_response.dart';
+export 'src/wire/graphql_source_location.dart';
 export 'src/wire/graphql_upload.dart';

@@ -101,6 +101,58 @@ void main() {
       await transport.close();
     });
 
+    test('tolerates unknown top-level keys in the response', () async {
+      final client = _FakeHttpClient(
+        (request) async => _jsonResponse(<String, Object?>{
+          'data': <String, Object?>{'name': 'x'},
+          'hasNext': true,
+          'incremental': <Object?>[],
+        }),
+      );
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+      );
+
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { name }'),
+        context: ZfaContext.root(),
+      );
+
+      expect(result.valueOrNull!.data, <String, Object?>{'name': 'x'});
+      await transport.close();
+    });
+
+    test('keeps a malformed error entry as a placeholder', () async {
+      final client = _FakeHttpClient(
+        (request) async => _jsonResponse(<String, Object?>{
+          'data': <String, Object?>{'x': 1},
+          'errors': <Object?>[
+            <String, Object?>{'message': 'ok'},
+            <String, Object?>{'message': 'bad', 'locations': 'oops'},
+            'not-a-map',
+          ],
+        }),
+      );
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+      );
+
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+
+      final wire = result.valueOrNull!;
+      expect(wire.data, <String, Object?>{'x': 1});
+      expect(wire.errors, hasLength(3));
+      expect(wire.errors.first.message, 'ok');
+      expect(wire.errors[1].message, contains('Malformed GraphQL error'));
+      expect(wire.errors[2].message, contains('Malformed GraphQL error'));
+      await transport.close();
+    });
+
     test('a non-2xx status becomes a typed failure', () async {
       final client = _FakeHttpClient(
         (request) async => _jsonResponse(

@@ -23,9 +23,11 @@ abstract class $GraphqlUpload {
   /// The filename the server sees.
   final String filename;
 
+  // coverage:ignore-start an abstract spec is never instantiated
   const $GraphqlUpload({
     required this.path,
     required this.bytes,
     this.filename = 'file',
   });
+  // coverage:ignore-end
 }
