@@ -1,487 +1,457 @@
-==============================================================================
-# lib/zuraffa_graphql.dart
-==============================================================================
-
-==============================================================================
-# lib/src/failure/graphql_failure_mapper.dart
-==============================================================================
-abstract final class GraphqlFailureMapper
-  AppFailure fromHttpStatus(int statusCode, {Map<String, String> headers = const <String, String>{}, String? message, Uri? requestUri, List<GraphqlError> errors = const <GraphqlError>[]});
-  AppFailure fromGraphqlErrors(List<GraphqlError> errors, {int? statusCode});
-  AppFailure fromException(Object error, [StackTrace? stackTrace]);
-  Duration? retryAfter(Map<String, String> headers);
-
-==============================================================================
-# lib/src/interceptor/graphql_interceptors.dart
-==============================================================================
-abstract class GraphqlInterceptor
-  GraphqlInterceptor();
-  Future<GraphqlRequest> interceptRequest(GraphqlRequest request, ZfaContext context);
-  Future<Result<GraphqlWireResponse, AppFailure>> intercept(GraphqlRequest input, ZfaContext context, ZfaNext<GraphqlRequest, GraphqlWireResponse> next);
-final class AuthTokenInterceptor
-  AuthTokenInterceptor({required this.token, this.header = 'authorization', this.scheme = 'Bearer', this.onUnauthenticated});
-  Future<String?> Function() token;
-  String header;
-  String scheme;
-  Future<bool> Function()? onUnauthenticated;
-  Future<GraphqlRequest> interceptRequest(GraphqlRequest request, ZfaContext context);
-  Future<Result<GraphqlWireResponse, AppFailure>> intercept(GraphqlRequest input, ZfaContext context, ZfaNext<GraphqlRequest, GraphqlWireResponse> next);
-final class HeaderInterceptor
-  HeaderInterceptor({required this.headers});
-  Map<String, String> Function(ZfaContext context) headers;
-  Future<GraphqlRequest> interceptRequest(GraphqlRequest request, ZfaContext context);
-final class IdempotentRetryInterceptor
-  IdempotentRetryInterceptor({this.maxAttempts = 3, this.backoff = const Duration(milliseconds: 200), this.clock, this.retryOn});
-  int maxAttempts;
-  Duration backoff;
-  ZfaClock? clock;
-  bool Function(AppFailure failure)? retryOn;
-  Future<Result<GraphqlWireResponse, AppFailure>> intercept(GraphqlRequest input, ZfaContext context, ZfaNext<GraphqlRequest, GraphqlWireResponse> next);
-enum GraphqlTelemetryEvent { start, success, failure }
-abstract interface class GraphqlTelemetrySink
-  void onEvent(GraphqlTelemetryEvent event, GraphqlRequest request, ZfaContext context, {AppFailure? failure});
-final class TelemetryInterceptor
-  TelemetryInterceptor({this.sink});
-  GraphqlTelemetrySink? sink;
-  Future<Result<GraphqlWireResponse, AppFailure>> intercept(GraphqlRequest input, ZfaContext context, ZfaNext<GraphqlRequest, GraphqlWireResponse> next);
-final class GraphqlInterceptorChain
-  GraphqlInterceptorChain({required this.interceptors});
-  List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> interceptors;
-  Future<Result<GraphqlWireResponse, AppFailure>> run(GraphqlRequest request, ZfaContext context, {required ZfaHandler<GraphqlRequest, GraphqlWireResponse> handler});
-  Future<GraphqlRequest> shape(GraphqlRequest request, ZfaContext context);
-
-==============================================================================
-# lib/src/module/graphql_module.dart
-==============================================================================
-final class GraphqlModule
-  GraphqlModule({required GraphqlTransport transport, List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> interceptors = const <ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>[], this.closeTransportOnStop = true});
-  bool closeTransportOnStop;
-  String get id;
-  Set<String> get dependsOn;
-  GraphqlPort get port;
-  Future<Result<void, AppFailure>> start(ZfaContext context);
-  Future<void> stop();
-
-==============================================================================
-# lib/src/operation/graphql_operation.dart
-==============================================================================
-enum GraphqlOperationKind { query, mutation, subscription }
-final class GraphqlOperation<TVariables, TData>
-  GraphqlOperation({required this.document, required this.decodeData, this.operationName, this.kind = GraphqlOperationKind.query, this.encodeVariables, this.retryable});
-  String document;
-  String? operationName;
-  GraphqlOperationKind kind;
-  Map<String, Object?> Function(TVariables variables)? encodeVariables;
-  ZorphyBoundaryResult<TData> Function(Map<String, Object?> data) decodeData;
-  bool? retryable;
-  bool get isIdempotent;
-  Map<String, Object?> encode(TVariables? variables);
-
-==============================================================================
-# lib/src/port/graphql_client.dart
-==============================================================================
-final class GraphqlClient
-  GraphqlClient({required this.transport, List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> interceptors = const <ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>[]});
-  GraphqlTransport transport;
-  Future<Result<GraphqlResponseEnvelope<TData>, AppFailure>> execute<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});
-  Stream<Result<GraphqlResponseEnvelope<TData>, AppFailure>> subscribe<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});
-
-==============================================================================
-# lib/src/port/graphql_port.dart
-==============================================================================
-abstract interface class GraphqlPort
-  Future<Result<GraphqlResponseEnvelope<TData>, AppFailure>> execute<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});
-  Stream<Result<GraphqlResponseEnvelope<TData>, AppFailure>> subscribe<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});
-
-==============================================================================
-# lib/src/sync/graphql_sync_transport.dart
-==============================================================================
-final class GraphqlSyncPushVariables<T extends ZorphyEntityBase<K>, K>
-  GraphqlSyncPushVariables({required this.patches, required this.idempotencyKey});
-  Map<K, ZorphyPatch<T>> patches;
-  String idempotencyKey;
-final class GraphqlSyncTransport<T extends ZorphyEntityBase<K>, K>
-  GraphqlSyncTransport({required this.port, required this.context, required this.pullOperation, required this.pushOperation});
-  GraphqlPort port;
-  ZfaContext Function() context;
-  GraphqlOperation<String?, ZfaSyncPull<T, K>> pullOperation;
-  GraphqlOperation<GraphqlSyncPushVariables<T, K>, void> pushOperation;
-  Future<Result<ZfaSyncPull<T, K>, AppFailure>> remotePatches({String? cursor});
-  Future<Result<void, AppFailure>> push(Map<K, ZorphyPatch<T>> patches, {required String idempotencyKey});
-
-==============================================================================
-# lib/src/transport/graphql_transport.dart
-==============================================================================
-abstract interface class GraphqlTransport
-  Future<Result<GraphqlWireResponse, AppFailure>> send(GraphqlRequest request, {required ZfaContext context});
-  Stream<Result<GraphqlWireResponse, AppFailure>> subscribe(GraphqlRequest request, {required ZfaContext context});
-  Future<void> close();
-
-==============================================================================
-# lib/src/transport/http_graphql_transport.dart
-==============================================================================
-final class HttpGraphqlTransport
-  HttpGraphqlTransport({required this.endpoint, http.Client? client, this.defaultHeaders = const <String, String>{}, this.persistedQueries = false, String Function(String document)? hashDocument});
-  Uri endpoint;
-  Map<String, String> defaultHeaders;
-  bool persistedQueries;
-  bool get isClosed;
-  Future<Result<GraphqlWireResponse, AppFailure>> send(GraphqlRequest request, {required ZfaContext context});
-  Stream<Result<GraphqlWireResponse, AppFailure>> subscribe(GraphqlRequest request, {required ZfaContext context});
-  Future<void> close();
-
-==============================================================================
-# lib/src/transport/persisted_query.dart
-==============================================================================
-abstract final class GraphqlPersistedQuery
-  String sha256Hex(String document);
-
-==============================================================================
-# lib/src/transport/ws_graphql_transport.dart
-==============================================================================
-abstract interface class GraphqlWebSocket
-  Future<void> get ready;
-  Stream<Object?> get messages;
-  void send(Object? message);
-  Future<void> close();
-final class WebSocketChannelGraphqlSocket
-  WebSocketChannelGraphqlSocket(this._channel);
-  Future<void> get ready;
-  Stream<Object?> get messages;
-  void send(Object? message);
-  Future<void> close();
-typedef GraphqlWebSocketConnector = GraphqlWebSocket Function(Uri endpoint);
-final class WsGraphqlTransport
-  WsGraphqlTransport({required this.endpoint, GraphqlWebSocketConnector? connector, this.connectionParams = const <String, Object?>{}, this.connectionParamsProvider, this.clock = const ZfaSystemClock(), this.reconnectBackoff = const Duration(milliseconds: 200), this.maxReconnectAttempts = 5, this.ackTimeout = const Duration(seconds: 10)});
-  Uri endpoint;
-  Map<String, Object?> connectionParams;
-  Future<Map<String, Object?>> Function()? connectionParamsProvider;
-  ZfaClock clock;
-  Duration reconnectBackoff;
-  int maxReconnectAttempts;
-  Duration ackTimeout;
-  bool get isClosed;
-  int get activeSubscriptionCount;
-  Future<Result<GraphqlWireResponse, AppFailure>> send(GraphqlRequest request, {required ZfaContext context});
-  Stream<Result<GraphqlWireResponse, AppFailure>> subscribe(GraphqlRequest request, {required ZfaContext context});
-  Future<void> close();
-
-==============================================================================
-# lib/src/wire/graphql_error.dart
-==============================================================================
-abstract class $GraphqlError
-  String message;
-  List<Object?> path;
-  List<$GraphqlSourceLocation> locations;
-  Map<String, Object?> extensions;
-  $GraphqlError({required this.message, this.path = const <Object?>[], this.locations = const <$GraphqlSourceLocation>[], this.extensions = const <String, Object?>{}});
-extension GraphqlErrorX on GraphqlError
-  String? get code;
-
-==============================================================================
-# lib/src/wire/graphql_source_location.dart
-==============================================================================
-abstract class $GraphqlSourceLocation
-  int line;
-  int column;
-  $GraphqlSourceLocation({required this.line, required this.column});
-
-==============================================================================
-# lib/src/wire/graphql_source_location.zorphy.dart
-==============================================================================
-final class GraphqlSourceLocation
-  GraphqlSourceLocation({required this.line, required this.column});
-  GraphqlSourceLocation.fromTrusted({required this.line, required this.column});
-  int line;
-  int column;
-  GraphqlSourceLocationLenses lenses;
-  ZorphyValueDescriptor<GraphqlSourceLocation> descriptor;
-  String linePointer;
-  String columnPointer;
-  GraphqlSourceLocationCopyWith get copyWith;
-  bool ==(Object other);
-  int get hashCode;
-  String toString();
-  ZorphyBoundaryResult<GraphqlSourceLocation> fromWire(Map<String, Object?> raw, {ZorphyWireMode mode = ZorphyWireMode.tolerant, int depth = 0, int maxDepth = 64});
-  Map<String, Object?> toWire({int depth = 0, int maxDepth = 64});
-  ZorphyBoundaryResult<GraphqlSourceLocation> fromJson(Map<String, dynamic> json);
-  Map<String, dynamic> toJson();
-  ZorphyLens<GraphqlSourceLocation, Object?>? resolvePath(String pointer);
-abstract interface class GraphqlSourceLocationCopyWith
-  GraphqlSourceLocation call({int? line, int? column});
-class GraphqlSourceLocationMockData
-  GraphqlSourceLocation single({int seed = 0, int depth = 0});
-  GraphqlSourceLocation? maybeSingle({int seed = 0, int depth = 0});
-  List<GraphqlSourceLocation> list({int count = 10});
-final class GraphqlSourceLocationLenses
-  GraphqlSourceLocationLenses();
-  ZorphyLens<GraphqlSourceLocation, int> get line;
-  ZorphyLens<GraphqlSourceLocation, int> get column;
-abstract final class GraphqlSourceLocationFields
-  ZorphyField<GraphqlSourceLocation, int> line;
-  ZorphyField<GraphqlSourceLocation, int> column;
-  List<ZorphyField<GraphqlSourceLocation, Object?>> all;
-
-==============================================================================
-# lib/src/wire/graphql_error.zorphy.dart
-==============================================================================
-final class GraphqlError
-  GraphqlError({required this.message, this.path = const <Object?>[], this.locations = const <GraphqlSourceLocation>[], this.extensions = const <String, Object?>{}});
-  GraphqlError.fromTrusted({required this.message, List<Object?> path = const <Object?>[], List<GraphqlSourceLocation> locations = const <GraphqlSourceLocation>[], Map<String, Object?> extensions = const <String, Object?>{}});
-  String message;
-  List<Object?> path;
-  List<GraphqlSourceLocation> locations;
-  Map<String, Object?> extensions;
-  GraphqlErrorLenses lenses;
-  ZorphyValueDescriptor<GraphqlError> descriptor;
-  String messagePointer;
-  String pathPointer;
-  String locationsPointer;
-  String extensionsPointer;
-  GraphqlErrorCopyWith get copyWith;
-  bool ==(Object other);
-  int get hashCode;
-  String toString();
-  ZorphyBoundaryResult<GraphqlError> fromWire(Map<String, Object?> raw, {ZorphyWireMode mode = ZorphyWireMode.tolerant, int depth = 0, int maxDepth = 64});
-  Map<String, Object?> toWire({int depth = 0, int maxDepth = 64});
-  ZorphyBoundaryResult<GraphqlError> fromJson(Map<String, dynamic> json);
-  Map<String, dynamic> toJson();
-  ZorphyLens<GraphqlError, Object?>? resolvePath(String pointer);
-abstract interface class GraphqlErrorCopyWith
-  GraphqlError call({String? message, List<Object?>? path, List<GraphqlSourceLocation>? locations, Map<String, Object?>? extensions});
-class GraphqlErrorMockData
-  GraphqlError single({int seed = 0, int depth = 0});
-  GraphqlError? maybeSingle({int seed = 0, int depth = 0});
-  List<GraphqlError> list({int count = 10});
-final class GraphqlErrorLenses
-  GraphqlErrorLenses();
-  ZorphyLens<GraphqlError, String> get message;
-  ZorphyLens<GraphqlError, List<Object?>> get path;
-  ZorphyLens<GraphqlError, List<GraphqlSourceLocation>> get locations;
-  ZorphyLens<GraphqlError, Map<String, Object?>> get extensions;
-abstract final class GraphqlErrorFields
-  ZorphyField<GraphqlError, String> message;
-  ZorphyField<GraphqlError, List<Object?>> path;
-  ZorphyField<GraphqlError, List<GraphqlSourceLocation>> locations;
-  ZorphyField<GraphqlError, Map<String, Object?>> extensions;
-  List<ZorphyField<GraphqlError, Object?>> all;
-
-==============================================================================
-# lib/src/wire/graphql_request.dart
-==============================================================================
-abstract class $GraphqlRequest
-  String document;
-  String? operationName;
-  GraphqlOperationKind kind;
-  Map<String, Object?> variables;
-  Map<String, String> headers;
-  Map<String, Object?> extensions;
-  List<GraphqlUpload> uploads;
-  bool idempotent;
-  $GraphqlRequest({required this.document, this.operationName, this.kind = GraphqlOperationKind.query, this.variables = const <String, Object?>{}, this.headers = const <String, String>{}, this.extensions = const <String, Object?>{}, this.uploads = const <GraphqlUpload>[], this.idempotent = true});
-
-==============================================================================
-# lib/src/wire/graphql_request.zorphy.dart
-==============================================================================
-final class GraphqlRequest
-  GraphqlRequest({required this.document, this.operationName, this.kind = GraphqlOperationKind.query, this.variables = const <String, Object?>{}, this.headers = const <String, String>{}, this.extensions = const <String, Object?>{}, this.uploads = const <GraphqlUpload>[], this.idempotent = true});
-  GraphqlRequest.fromTrusted({required this.document, this.operationName, this.kind = GraphqlOperationKind.query, Map<String, Object?> variables = const <String, Object?>{}, Map<String, String> headers = const <String, String>{}, Map<String, Object?> extensions = const <String, Object?>{}, List<GraphqlUpload> uploads = const <GraphqlUpload>[], this.idempotent = true});
-  String document;
-  String? operationName;
-  GraphqlOperationKind kind;
-  Map<String, Object?> variables;
-  Map<String, String> headers;
-  Map<String, Object?> extensions;
-  List<GraphqlUpload> uploads;
-  bool idempotent;
-  GraphqlRequestLenses lenses;
-  ZorphyValueDescriptor<GraphqlRequest> descriptor;
-  String documentPointer;
-  String operationNamePointer;
-  String kindPointer;
-  String variablesPointer;
-  String headersPointer;
-  String extensionsPointer;
-  String uploadsPointer;
-  String idempotentPointer;
-  GraphqlRequestCopyWith get copyWith;
-  bool ==(Object other);
-  int get hashCode;
-  String toString();
-  ZorphyBoundaryResult<GraphqlRequest> fromWire(Map<String, Object?> raw, {ZorphyWireMode mode = ZorphyWireMode.tolerant, int depth = 0, int maxDepth = 64});
-  Map<String, Object?> toWire({int depth = 0, int maxDepth = 64});
-  ZorphyBoundaryResult<GraphqlRequest> fromJson(Map<String, dynamic> json);
-  Map<String, dynamic> toJson();
-  ZorphyLens<GraphqlRequest, Object?>? resolvePath(String pointer);
-abstract interface class GraphqlRequestCopyWith
-  GraphqlRequest call({String? document, String? operationName, GraphqlOperationKind? kind, Map<String, Object?>? variables, Map<String, String>? headers, Map<String, Object?>? extensions, List<GraphqlUpload>? uploads, bool? idempotent});
-class GraphqlRequestMockData
-  GraphqlRequest single({int seed = 0, int depth = 0});
-  GraphqlRequest? maybeSingle({int seed = 0, int depth = 0});
-  List<GraphqlRequest> list({int count = 10});
-final class GraphqlRequestLenses
-  GraphqlRequestLenses();
-  ZorphyLens<GraphqlRequest, String> get document;
-  ZorphyLens<GraphqlRequest, String?> get operationName;
-  ZorphyLens<GraphqlRequest, GraphqlOperationKind> get kind;
-  ZorphyLens<GraphqlRequest, Map<String, Object?>> get variables;
-  ZorphyLens<GraphqlRequest, Map<String, String>> get headers;
-  ZorphyLens<GraphqlRequest, Map<String, Object?>> get extensions;
-  ZorphyLens<GraphqlRequest, List<GraphqlUpload>> get uploads;
-  ZorphyLens<GraphqlRequest, bool> get idempotent;
-abstract final class GraphqlRequestFields
-  ZorphyField<GraphqlRequest, String> document;
-  ZorphyField<GraphqlRequest, String?> operationName;
-  ZorphyField<GraphqlRequest, GraphqlOperationKind> kind;
-  ZorphyField<GraphqlRequest, Map<String, Object?>> variables;
-  ZorphyField<GraphqlRequest, Map<String, String>> headers;
-  ZorphyField<GraphqlRequest, Map<String, Object?>> extensions;
-  ZorphyField<GraphqlRequest, List<GraphqlUpload>> uploads;
-  ZorphyField<GraphqlRequest, bool> idempotent;
-  List<ZorphyField<GraphqlRequest, Object?>> all;
-
-==============================================================================
-# lib/src/wire/graphql_response.dart
-==============================================================================
-abstract class $GraphqlWireResponse
-  Map<String, Object?>? data;
-  List<$GraphqlError> errors;
-  Map<String, Object?> extensions;
-  Map<String, String> headers;
-  int? statusCode;
-  $GraphqlWireResponse({this.data, this.errors = const <$GraphqlError>[], this.extensions = const <String, Object?>{}, this.headers = const <String, String>{}, this.statusCode});
-extension GraphqlWireResponseX on GraphqlWireResponse
-  bool get hasErrors;
-final class GraphqlResponseEnvelope<T>
-  GraphqlResponseEnvelope({this.data, this.errors = const <GraphqlError>[], this.extensions = const <String, Object?>{}, this.headers = const <String, String>{}, this.statusCode});
-  T? data;
-  List<GraphqlError> errors;
-  Map<String, Object?> extensions;
-  Map<String, String> headers;
-  int? statusCode;
-  bool get hasErrors;
-  GraphqlResponseEnvelope<R> cast<R>();
-
-==============================================================================
-# lib/src/wire/graphql_response.zorphy.dart
-==============================================================================
-final class GraphqlWireResponse
-  GraphqlWireResponse({this.data, this.errors = const <GraphqlError>[], this.extensions = const <String, Object?>{}, this.headers = const <String, String>{}, this.statusCode});
-  GraphqlWireResponse.fromTrusted({Map<String, Object?>? data, List<GraphqlError> errors = const <GraphqlError>[], Map<String, Object?> extensions = const <String, Object?>{}, Map<String, String> headers = const <String, String>{}, this.statusCode});
-  Map<String, Object?>? data;
-  List<GraphqlError> errors;
-  Map<String, Object?> extensions;
-  Map<String, String> headers;
-  int? statusCode;
-  GraphqlWireResponseLenses lenses;
-  ZorphyValueDescriptor<GraphqlWireResponse> descriptor;
-  String dataPointer;
-  String errorsPointer;
-  String extensionsPointer;
-  String headersPointer;
-  String statusCodePointer;
-  GraphqlWireResponseCopyWith get copyWith;
-  bool ==(Object other);
-  int get hashCode;
-  String toString();
-  ZorphyBoundaryResult<GraphqlWireResponse> fromWire(Map<String, Object?> raw, {ZorphyWireMode mode = ZorphyWireMode.tolerant, int depth = 0, int maxDepth = 64});
-  Map<String, Object?> toWire({int depth = 0, int maxDepth = 64});
-  ZorphyBoundaryResult<GraphqlWireResponse> fromJson(Map<String, dynamic> json);
-  Map<String, dynamic> toJson();
-  ZorphyLens<GraphqlWireResponse, Object?>? resolvePath(String pointer);
-abstract interface class GraphqlWireResponseCopyWith
-  GraphqlWireResponse call({Map<String, Object?>? data, List<GraphqlError>? errors, Map<String, Object?>? extensions, Map<String, String>? headers, int? statusCode});
-class GraphqlWireResponseMockData
-  GraphqlWireResponse single({int seed = 0, int depth = 0});
-  GraphqlWireResponse? maybeSingle({int seed = 0, int depth = 0});
-  List<GraphqlWireResponse> list({int count = 10});
-final class GraphqlWireResponseLenses
-  GraphqlWireResponseLenses();
-  ZorphyLens<GraphqlWireResponse, Map<String, Object?>?> get data;
-  ZorphyLens<GraphqlWireResponse, List<GraphqlError>> get errors;
-  ZorphyLens<GraphqlWireResponse, Map<String, Object?>> get extensions;
-  ZorphyLens<GraphqlWireResponse, Map<String, String>> get headers;
-  ZorphyLens<GraphqlWireResponse, int?> get statusCode;
-abstract final class GraphqlWireResponseFields
-  ZorphyField<GraphqlWireResponse, Map<String, Object?>?> data;
-  ZorphyField<GraphqlWireResponse, List<GraphqlError>> errors;
-  ZorphyField<GraphqlWireResponse, Map<String, Object?>> extensions;
-  ZorphyField<GraphqlWireResponse, Map<String, String>> headers;
-  ZorphyField<GraphqlWireResponse, int?> statusCode;
-  List<ZorphyField<GraphqlWireResponse, Object?>> all;
-
-
-==============================================================================
-# lib/src/wire/graphql_upload.dart
-==============================================================================
-abstract class $GraphqlUpload
-  String path;
-  List<int> bytes;
-  String filename;
-  $GraphqlUpload({required this.path, required this.bytes, this.filename = 'file'});
-
-==============================================================================
-# lib/src/wire/graphql_upload.zorphy.dart
-==============================================================================
-final class GraphqlUpload
-  GraphqlUpload({required this.path, required this.bytes, this.filename = 'file'});
-  GraphqlUpload.fromTrusted({required this.path, required List<int> bytes, this.filename = 'file'});
-  String path;
-  List<int> bytes;
-  String filename;
-  GraphqlUploadLenses lenses;
-  ZorphyValueDescriptor<GraphqlUpload> descriptor;
-  String pathPointer;
-  String bytesPointer;
-  String filenamePointer;
-  GraphqlUploadCopyWith get copyWith;
-  bool ==(Object other);
-  int get hashCode;
-  String toString();
-  ZorphyBoundaryResult<GraphqlUpload> fromWire(Map<String, Object?> raw, {ZorphyWireMode mode = ZorphyWireMode.tolerant, int depth = 0, int maxDepth = 64});
-  Map<String, Object?> toWire({int depth = 0, int maxDepth = 64});
-  ZorphyBoundaryResult<GraphqlUpload> fromJson(Map<String, dynamic> json);
-  Map<String, dynamic> toJson();
-  ZorphyLens<GraphqlUpload, Object?>? resolvePath(String pointer);
-abstract interface class GraphqlUploadCopyWith
-  GraphqlUpload call({String? path, List<int>? bytes, String? filename});
-class GraphqlUploadMockData
-  GraphqlUpload single({int seed = 0, int depth = 0});
-  GraphqlUpload? maybeSingle({int seed = 0, int depth = 0});
-  List<GraphqlUpload> list({int count = 10});
-final class GraphqlUploadLenses
-  GraphqlUploadLenses();
-  ZorphyLens<GraphqlUpload, String> get path;
-  ZorphyLens<GraphqlUpload, List<int>> get bytes;
-  ZorphyLens<GraphqlUpload, String> get filename;
-abstract final class GraphqlUploadFields
-  ZorphyField<GraphqlUpload, String> path;
-  ZorphyField<GraphqlUpload, List<int>> bytes;
-  ZorphyField<GraphqlUpload, String> filename;
-  List<ZorphyField<GraphqlUpload, Object?>> all;
-==============================================================================
-# lib/testing.dart
-==============================================================================
-final class GraphqlCall
-  GraphqlCall({required this.document, required this.operationName, required this.kind, required this.variables, required this.subscribed});
-  String document;
-  String? operationName;
-  GraphqlOperationKind kind;
-  Map<String, Object?> variables;
-  bool subscribed;
-final class FakeGraphqlPort
-  FakeGraphqlPort({GraphqlResponseEnvelope<Object?>? response, this.failure, this.delay = Duration.zero, List<GraphqlResponseEnvelope<Object?>>? streamResponses});
-  GraphqlResponseEnvelope<Object?> response;
-  AppFailure? failure;
-  Duration delay;
-  List<GraphqlResponseEnvelope<Object?>> streamResponses;
-  List<String> executedDocuments;
-  List<String> subscribedDocuments;
-  Future<Result<GraphqlResponseEnvelope<TData>, AppFailure>> execute<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});
-  Stream<Result<GraphqlResponseEnvelope<TData>, AppFailure>> subscribe<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});
-final class RecordingGraphqlPort
-  RecordingGraphqlPort(this.delegate);
-  GraphqlPort delegate;
-  List<GraphqlCall> calls;
-  Future<Result<GraphqlResponseEnvelope<TData>, AppFailure>> execute<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});
-  Stream<Result<GraphqlResponseEnvelope<TData>, AppFailure>> subscribe<TVariables, TData>(GraphqlOperation<TVariables, TData> operation, {TVariables? variables, required ZfaContext context});
+environment:
+  sdk: ^3.13.0
+package:zuraffa_graphql/zuraffa_graphql.dart:
+  $GraphqlError (class extends Object, abstract):
+    new (const constructor: $GraphqlError Function({Map<String, Object?> extensions = {}, List<$GraphqlSourceLocation> locations = [], required String message, List<Object?> path = []}))
+    extensions (getter: Map<String, Object?>)
+    locations (getter: List<$GraphqlSourceLocation>)
+    message (getter: String)
+    path (getter: List<Object?>)
+  $GraphqlRequest (class extends Object, abstract):
+    new (const constructor: $GraphqlRequest Function({required String document, Map<String, Object?> extensions = {}, Map<String, String> headers = {}, bool idempotent = true, GraphqlOperationKind kind = GraphqlOperationKind.query, String? operationName, List<GraphqlUpload> uploads = [], Map<String, Object?> variables = {}}))
+    document (getter: String)
+    extensions (getter: Map<String, Object?>)
+    headers (getter: Map<String, String>)
+    idempotent (getter: bool)
+    kind (getter: GraphqlOperationKind)
+    operationName (getter: String?)
+    uploads (getter: List<GraphqlUpload>)
+    variables (getter: Map<String, Object?>)
+  $GraphqlSourceLocation (class extends Object, abstract):
+    new (const constructor: $GraphqlSourceLocation Function({required int column, required int line}))
+    column (getter: int)
+    line (getter: int)
+  $GraphqlUpload (class extends Object, abstract):
+    new (const constructor: $GraphqlUpload Function({required List<int> bytes, String filename = 'file', required String path}))
+    bytes (getter: List<int>)
+    filename (getter: String)
+    path (getter: String)
+  $GraphqlWireResponse (class extends Object, abstract):
+    new (const constructor: $GraphqlWireResponse Function({Map<String, Object?>? data, List<$GraphqlError> errors = [], Map<String, Object?> extensions = {}, Map<String, String> headers = {}, int? statusCode}))
+    data (getter: Map<String, Object?>?)
+    errors (getter: List<$GraphqlError>)
+    extensions (getter: Map<String, Object?>)
+    headers (getter: Map<String, String>)
+    statusCode (getter: int?)
+  AuthTokenInterceptor (class extends GraphqlInterceptor, final):
+    new (const constructor: AuthTokenInterceptor Function({String header = 'authorization', Future<bool> Function()? onUnauthenticated, String scheme = 'Bearer', required Future<String?> Function() token}))
+    header (getter: String)
+    onUnauthenticated (getter: Future<bool> Function()?)
+    scheme (getter: String)
+    token (getter: Future<String?> Function())
+    intercept (method: Future<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, ZfaContext, Future<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, ZfaContext)))
+    interceptRequest (method: Future<GraphqlRequest> Function(GraphqlRequest, ZfaContext))
+  GraphqlClient (class extends Object implements GraphqlPort, final):
+    new (constructor: GraphqlClient Function({List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> interceptors = [], required GraphqlTransport transport}))
+    transport (getter: GraphqlTransport)
+    execute (method: Future<Result<GraphqlResponseEnvelope<TData>, AppFailure>> Function<TVariables, TData>(GraphqlOperation<TVariables, TData>, {required ZfaContext context, TVariables? variables}))
+    subscribe (method: Stream<Result<GraphqlResponseEnvelope<TData>, AppFailure>> Function<TVariables, TData>(GraphqlOperation<TVariables, TData>, {required ZfaContext context, TVariables? variables}))
+  GraphqlError (class extends Object implements ZorphyValueBase, ZorphyBoundedWireEncodable, final):
+    descriptor (static const getter: ZorphyValueDescriptor<GraphqlError>)
+    extensionsPointer (static const getter: String = '/extensions')
+    lenses (static const getter: GraphqlErrorLenses = GraphqlErrorLenses())
+    locationsPointer (static const getter: String = '/locations')
+    messagePointer (static const getter: String = '/message')
+    pathPointer (static const getter: String = '/path')
+    fromJson (static method: ZorphyBoundaryResult<GraphqlError> Function(Map<String, dynamic>))
+    fromWire (static method: ZorphyBoundaryResult<GraphqlError> Function(Map<String, Object?>, {int depth = 0, int maxDepth = 64, ZorphyWireMode mode = ZorphyWireMode.tolerant}))
+    resolvePath (static method: ZorphyLens<GraphqlError, Object?>? Function(String))
+    new (const constructor: GraphqlError Function({Map<String, Object?> extensions = {}, List<GraphqlSourceLocation> locations = [], required String message, List<Object?> path = []}))
+    fromTrusted (constructor: GraphqlError Function({Map<String, Object?> extensions = {}, List<GraphqlSourceLocation> locations = [], required String message, List<Object?> path = []}))
+    copyWith (getter: GraphqlErrorCopyWith)
+    extensions (getter: Map<String, Object?>)
+    hashCode (getter: int)
+    locations (getter: List<GraphqlSourceLocation>)
+    message (getter: String)
+    path (getter: List<Object?>)
+    == (method: bool Function(Object))
+    toJson (method: Map<String, dynamic> Function())
+    toString (method: String Function())
+    toWire (method: Map<String, Object?> Function({int depth = 0, int maxDepth = 64}))
+  GraphqlErrorCopyWith (class extends Object, abstract, interface):
+    call (method: GraphqlError Function({Map<String, Object?>? extensions, List<GraphqlSourceLocation>? locations, String? message, List<Object?>? path}))
+  GraphqlErrorFields (class extends Object, abstract, final):
+    all (static getter: List<ZorphyField<GraphqlError, Object?>>)
+    extensions (static const getter: ZorphyField<GraphqlError, Map<String, Object?>>)
+    locations (static const getter: ZorphyField<GraphqlError, List<GraphqlSourceLocation>>)
+    message (static const getter: ZorphyField<GraphqlError, String>)
+    path (static const getter: ZorphyField<GraphqlError, List<Object?>>)
+  GraphqlErrorLenses (class extends Object, final):
+    new (const constructor: GraphqlErrorLenses Function())
+    extensions (getter: ZorphyLens<GraphqlError, Map<String, Object?>>)
+    locations (getter: ZorphyLens<GraphqlError, List<GraphqlSourceLocation>>)
+    message (getter: ZorphyLens<GraphqlError, String>)
+    path (getter: ZorphyLens<GraphqlError, List<Object?>>)
+  GraphqlErrorMockData (class extends Object):
+    list (static method: List<GraphqlError> Function({int count = 10}))
+    maybeSingle (static method: GraphqlError? Function({int depth = 0, int seed = 0}))
+    single (static method: GraphqlError Function({int depth = 0, int seed = 0}))
+  GraphqlFailureMapper (class extends Object, abstract, final):
+    fromException (static method: AppFailure Function(Object, [StackTrace?]))
+    fromGraphqlErrors (static method: AppFailure Function(List<GraphqlError>, {int? statusCode}))
+    fromHttpStatus (static method: AppFailure Function(int, {List<GraphqlError> errors = [], Map<String, String> headers = {}, String? message, Uri? requestUri}))
+    retryAfter (static method: Duration? Function(Map<String, String>))
+  GraphqlInterceptor (class extends Object implements ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>, abstract):
+    new (const constructor: GraphqlInterceptor Function())
+    intercept (method: Future<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, ZfaContext, Future<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, ZfaContext)))
+    interceptRequest (method: Future<GraphqlRequest> Function(GraphqlRequest, ZfaContext))
+  GraphqlInterceptorChain (class extends Object, final):
+    new (constructor: GraphqlInterceptorChain Function({required List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> interceptors}))
+    interceptors (getter: List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>)
+    run (method: Future<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, ZfaContext, {required Future<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, ZfaContext) handler}))
+    shape (method: Future<GraphqlRequest> Function(GraphqlRequest, ZfaContext))
+  GraphqlModule (class extends ZfaModule, final):
+    new (constructor: GraphqlModule Function({bool closeTransportOnStop = true, List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> interceptors = [], required GraphqlTransport transport}))
+    closeTransportOnStop (getter: bool)
+    dependsOn (getter: Set<String>)
+    id (getter: String)
+    port (getter: GraphqlPort)
+    start (method: Future<Result<void, AppFailure>> Function(ZfaContext))
+    stop (method: Future<void> Function())
+  GraphqlOperation (class<TVariables, TData> extends Object, final):
+    new (const constructor: GraphqlOperation<TVariables, TData> Function({required ZorphyBoundaryResult<TData> Function(Map<String, Object?>) decodeData, required String document, Map<String, Object?> Function(TVariables)? encodeVariables, GraphqlOperationKind kind = GraphqlOperationKind.query, String? operationName, bool? retryable}))
+    decodeData (getter: ZorphyBoundaryResult<TData> Function(Map<String, Object?>))
+    document (getter: String)
+    encodeVariables (getter: Map<String, Object?> Function(TVariables)?)
+    isIdempotent (getter: bool)
+    kind (getter: GraphqlOperationKind)
+    operationName (getter: String?)
+    retryable (getter: bool?)
+    encode (method: Map<String, Object?> Function(TVariables?))
+  GraphqlOperationKind (enum):
+    mutation (enum constant: GraphqlOperationKind)
+    query (enum constant: GraphqlOperationKind)
+    subscription (enum constant: GraphqlOperationKind)
+    values (static const getter: List<GraphqlOperationKind>)
+  GraphqlPersistedQuery (class extends Object, abstract, final):
+    sha256Hex (static method: String Function(String))
+  GraphqlPort (class extends Object, abstract, interface):
+    execute (method: Future<Result<GraphqlResponseEnvelope<TData>, AppFailure>> Function<TVariables, TData>(GraphqlOperation<TVariables, TData>, {required ZfaContext context, TVariables? variables}))
+    subscribe (method: Stream<Result<GraphqlResponseEnvelope<TData>, AppFailure>> Function<TVariables, TData>(GraphqlOperation<TVariables, TData>, {required ZfaContext context, TVariables? variables}))
+  GraphqlRequest (class extends Object implements ZorphyValueBase, ZorphyBoundedWireEncodable, final):
+    descriptor (static const getter: ZorphyValueDescriptor<GraphqlRequest>)
+    documentPointer (static const getter: String = '/query')
+    extensionsPointer (static const getter: String = '/extensions')
+    headersPointer (static const getter: String = '/headers')
+    idempotentPointer (static const getter: String = '/idempotent')
+    kindPointer (static const getter: String = '/kind')
+    lenses (static const getter: GraphqlRequestLenses = GraphqlRequestLenses())
+    operationNamePointer (static const getter: String = '/operationName')
+    uploadsPointer (static const getter: String = '/uploads')
+    variablesPointer (static const getter: String = '/variables')
+    fromJson (static method: ZorphyBoundaryResult<GraphqlRequest> Function(Map<String, dynamic>))
+    fromWire (static method: ZorphyBoundaryResult<GraphqlRequest> Function(Map<String, Object?>, {int depth = 0, int maxDepth = 64, ZorphyWireMode mode = ZorphyWireMode.tolerant}))
+    resolvePath (static method: ZorphyLens<GraphqlRequest, Object?>? Function(String))
+    new (const constructor: GraphqlRequest Function({required String document, Map<String, Object?> extensions = {}, Map<String, String> headers = {}, bool idempotent = true, GraphqlOperationKind kind = GraphqlOperationKind.query, String? operationName, List<GraphqlUpload> uploads = [], Map<String, Object?> variables = {}}))
+    fromTrusted (constructor: GraphqlRequest Function({required String document, Map<String, Object?> extensions = {}, Map<String, String> headers = {}, bool idempotent = true, GraphqlOperationKind kind = GraphqlOperationKind.query, String? operationName, List<GraphqlUpload> uploads = [], Map<String, Object?> variables = {}}))
+    copyWith (getter: GraphqlRequestCopyWith)
+    document (getter: String)
+    extensions (getter: Map<String, Object?>)
+    hashCode (getter: int)
+    headers (getter: Map<String, String>)
+    idempotent (getter: bool)
+    kind (getter: GraphqlOperationKind)
+    operationName (getter: String?)
+    uploads (getter: List<GraphqlUpload>)
+    variables (getter: Map<String, Object?>)
+    == (method: bool Function(Object))
+    toJson (method: Map<String, dynamic> Function())
+    toString (method: String Function())
+    toWire (method: Map<String, Object?> Function({int depth = 0, int maxDepth = 64}))
+  GraphqlRequestCopyWith (class extends Object, abstract, interface):
+    call (method: GraphqlRequest Function({String? document, Map<String, Object?>? extensions, Map<String, String>? headers, bool? idempotent, GraphqlOperationKind? kind, String? operationName, List<GraphqlUpload>? uploads, Map<String, Object?>? variables}))
+  GraphqlRequestFields (class extends Object, abstract, final):
+    all (static getter: List<ZorphyField<GraphqlRequest, Object?>>)
+    document (static const getter: ZorphyField<GraphqlRequest, String>)
+    extensions (static const getter: ZorphyField<GraphqlRequest, Map<String, Object?>>)
+    headers (static const getter: ZorphyField<GraphqlRequest, Map<String, String>>)
+    idempotent (static const getter: ZorphyField<GraphqlRequest, bool>)
+    kind (static const getter: ZorphyField<GraphqlRequest, GraphqlOperationKind>)
+    operationName (static const getter: ZorphyField<GraphqlRequest, String?>)
+    uploads (static const getter: ZorphyField<GraphqlRequest, List<GraphqlUpload>>)
+    variables (static const getter: ZorphyField<GraphqlRequest, Map<String, Object?>>)
+  GraphqlRequestLenses (class extends Object, final):
+    new (const constructor: GraphqlRequestLenses Function())
+    document (getter: ZorphyLens<GraphqlRequest, String>)
+    extensions (getter: ZorphyLens<GraphqlRequest, Map<String, Object?>>)
+    headers (getter: ZorphyLens<GraphqlRequest, Map<String, String>>)
+    idempotent (getter: ZorphyLens<GraphqlRequest, bool>)
+    kind (getter: ZorphyLens<GraphqlRequest, GraphqlOperationKind>)
+    operationName (getter: ZorphyLens<GraphqlRequest, String?>)
+    uploads (getter: ZorphyLens<GraphqlRequest, List<GraphqlUpload>>)
+    variables (getter: ZorphyLens<GraphqlRequest, Map<String, Object?>>)
+  GraphqlRequestMockData (class extends Object):
+    list (static method: List<GraphqlRequest> Function({int count = 10}))
+    maybeSingle (static method: GraphqlRequest? Function({int depth = 0, int seed = 0}))
+    single (static method: GraphqlRequest Function({int depth = 0, int seed = 0}))
+  GraphqlResponseEnvelope (class<T> extends Object, final):
+    new (const constructor: GraphqlResponseEnvelope<T> Function({T? data, List<GraphqlError> errors = [], Map<String, Object?> extensions = {}, Map<String, String> headers = {}, int? statusCode}))
+    data (getter: T?)
+    errors (getter: List<GraphqlError>)
+    extensions (getter: Map<String, Object?>)
+    hasErrors (getter: bool)
+    headers (getter: Map<String, String>)
+    statusCode (getter: int?)
+    cast (method: GraphqlResponseEnvelope<R> Function<R>())
+  GraphqlSourceLocation (class extends Object implements ZorphyValueBase, ZorphyBoundedWireEncodable, final):
+    columnPointer (static const getter: String = '/column')
+    descriptor (static const getter: ZorphyValueDescriptor<GraphqlSourceLocation>)
+    lenses (static const getter: GraphqlSourceLocationLenses = GraphqlSourceLocationLenses())
+    linePointer (static const getter: String = '/line')
+    fromJson (static method: ZorphyBoundaryResult<GraphqlSourceLocation> Function(Map<String, dynamic>))
+    fromWire (static method: ZorphyBoundaryResult<GraphqlSourceLocation> Function(Map<String, Object?>, {int depth = 0, int maxDepth = 64, ZorphyWireMode mode = ZorphyWireMode.tolerant}))
+    resolvePath (static method: ZorphyLens<GraphqlSourceLocation, Object?>? Function(String))
+    new (const constructor: GraphqlSourceLocation Function({required int column, required int line}))
+    fromTrusted (const constructor: GraphqlSourceLocation Function({required int column, required int line}))
+    column (getter: int)
+    copyWith (getter: GraphqlSourceLocationCopyWith)
+    hashCode (getter: int)
+    line (getter: int)
+    == (method: bool Function(Object))
+    toJson (method: Map<String, dynamic> Function())
+    toString (method: String Function())
+    toWire (method: Map<String, Object?> Function({int depth = 0, int maxDepth = 64}))
+  GraphqlSourceLocationCopyWith (class extends Object, abstract, interface):
+    call (method: GraphqlSourceLocation Function({int? column, int? line}))
+  GraphqlSourceLocationFields (class extends Object, abstract, final):
+    all (static getter: List<ZorphyField<GraphqlSourceLocation, Object?>>)
+    column (static const getter: ZorphyField<GraphqlSourceLocation, int>)
+    line (static const getter: ZorphyField<GraphqlSourceLocation, int>)
+  GraphqlSourceLocationLenses (class extends Object, final):
+    new (const constructor: GraphqlSourceLocationLenses Function())
+    column (getter: ZorphyLens<GraphqlSourceLocation, int>)
+    line (getter: ZorphyLens<GraphqlSourceLocation, int>)
+  GraphqlSourceLocationMockData (class extends Object):
+    list (static method: List<GraphqlSourceLocation> Function({int count = 10}))
+    maybeSingle (static method: GraphqlSourceLocation? Function({int depth = 0, int seed = 0}))
+    single (static method: GraphqlSourceLocation Function({int depth = 0, int seed = 0}))
+  GraphqlSyncPushVariables (class<T extends ZorphyEntityBase<K>, K> extends Object, final):
+    new (const constructor: GraphqlSyncPushVariables<T, K> Function({required String idempotencyKey, required Map<K, ZorphyPatch<T>> patches}))
+    idempotencyKey (getter: String)
+    patches (getter: Map<K, ZorphyPatch<T>>)
+  GraphqlSyncTransport (class<T extends ZorphyEntityBase<K>, K> extends Object implements ZfaSyncTransport<T, K>, final):
+    new (const constructor: GraphqlSyncTransport<T, K> Function({required ZfaContext Function() context, required GraphqlPort port, required GraphqlOperation<String?, ZfaSyncPull<T, K>> pullOperation, required GraphqlOperation<GraphqlSyncPushVariables<T, K>, void> pushOperation}))
+    context (getter: ZfaContext Function())
+    port (getter: GraphqlPort)
+    pullOperation (getter: GraphqlOperation<String?, ZfaSyncPull<T, K>>)
+    pushOperation (getter: GraphqlOperation<GraphqlSyncPushVariables<T, K>, void>)
+    push (method: Future<Result<void, AppFailure>> Function(Map<K, ZorphyPatch<T>>, {required String idempotencyKey}))
+    remotePatches (method: Future<Result<ZfaSyncPull<T, K>, AppFailure>> Function({String? cursor}))
+  GraphqlTelemetryEvent (enum):
+    failure (enum constant: GraphqlTelemetryEvent)
+    start (enum constant: GraphqlTelemetryEvent)
+    success (enum constant: GraphqlTelemetryEvent)
+    values (static const getter: List<GraphqlTelemetryEvent>)
+  GraphqlTelemetrySink (class extends Object, abstract, interface):
+    onEvent (method: void Function(GraphqlTelemetryEvent, GraphqlRequest, ZfaContext, {AppFailure? failure}))
+  GraphqlTransport (class extends Object, abstract, interface):
+    close (method: Future<void> Function())
+    send (method: Future<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, {required ZfaContext context}))
+    subscribe (method: Stream<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, {required ZfaContext context}))
+  GraphqlUpload (class extends Object implements ZorphyValueBase, ZorphyBoundedWireEncodable, final):
+    bytesPointer (static const getter: String = '/bytes')
+    descriptor (static const getter: ZorphyValueDescriptor<GraphqlUpload>)
+    filenamePointer (static const getter: String = '/filename')
+    lenses (static const getter: GraphqlUploadLenses = GraphqlUploadLenses())
+    pathPointer (static const getter: String = '/path')
+    fromJson (static method: ZorphyBoundaryResult<GraphqlUpload> Function(Map<String, dynamic>))
+    fromWire (static method: ZorphyBoundaryResult<GraphqlUpload> Function(Map<String, Object?>, {int depth = 0, int maxDepth = 64, ZorphyWireMode mode = ZorphyWireMode.tolerant}))
+    resolvePath (static method: ZorphyLens<GraphqlUpload, Object?>? Function(String))
+    new (const constructor: GraphqlUpload Function({required List<int> bytes, String filename = 'file', required String path}))
+    fromTrusted (constructor: GraphqlUpload Function({required List<int> bytes, String filename = 'file', required String path}))
+    bytes (getter: List<int>)
+    copyWith (getter: GraphqlUploadCopyWith)
+    filename (getter: String)
+    hashCode (getter: int)
+    path (getter: String)
+    == (method: bool Function(Object))
+    toJson (method: Map<String, dynamic> Function())
+    toString (method: String Function())
+    toWire (method: Map<String, Object?> Function({int depth = 0, int maxDepth = 64}))
+  GraphqlUploadCopyWith (class extends Object, abstract, interface):
+    call (method: GraphqlUpload Function({List<int>? bytes, String? filename, String? path}))
+  GraphqlUploadFields (class extends Object, abstract, final):
+    all (static getter: List<ZorphyField<GraphqlUpload, Object?>>)
+    bytes (static const getter: ZorphyField<GraphqlUpload, List<int>>)
+    filename (static const getter: ZorphyField<GraphqlUpload, String>)
+    path (static const getter: ZorphyField<GraphqlUpload, String>)
+  GraphqlUploadLenses (class extends Object, final):
+    new (const constructor: GraphqlUploadLenses Function())
+    bytes (getter: ZorphyLens<GraphqlUpload, List<int>>)
+    filename (getter: ZorphyLens<GraphqlUpload, String>)
+    path (getter: ZorphyLens<GraphqlUpload, String>)
+  GraphqlUploadMockData (class extends Object):
+    list (static method: List<GraphqlUpload> Function({int count = 10}))
+    maybeSingle (static method: GraphqlUpload? Function({int depth = 0, int seed = 0}))
+    single (static method: GraphqlUpload Function({int depth = 0, int seed = 0}))
+  GraphqlWebSocket (class extends Object, abstract, interface):
+    messages (getter: Stream<Object?>)
+    ready (getter: Future<void>)
+    close (method: Future<void> Function())
+    send (method: void Function(Object?))
+  GraphqlWireResponse (class extends Object implements ZorphyValueBase, ZorphyBoundedWireEncodable, final):
+    dataPointer (static const getter: String = '/data')
+    descriptor (static const getter: ZorphyValueDescriptor<GraphqlWireResponse>)
+    errorsPointer (static const getter: String = '/errors')
+    extensionsPointer (static const getter: String = '/extensions')
+    headersPointer (static const getter: String = '/headers')
+    lenses (static const getter: GraphqlWireResponseLenses = GraphqlWireResponseLenses())
+    statusCodePointer (static const getter: String = '/statusCode')
+    fromJson (static method: ZorphyBoundaryResult<GraphqlWireResponse> Function(Map<String, dynamic>))
+    fromWire (static method: ZorphyBoundaryResult<GraphqlWireResponse> Function(Map<String, Object?>, {int depth = 0, int maxDepth = 64, ZorphyWireMode mode = ZorphyWireMode.tolerant}))
+    resolvePath (static method: ZorphyLens<GraphqlWireResponse, Object?>? Function(String))
+    new (const constructor: GraphqlWireResponse Function({Map<String, Object?>? data, List<GraphqlError> errors = [], Map<String, Object?> extensions = {}, Map<String, String> headers = {}, int? statusCode}))
+    fromTrusted (constructor: GraphqlWireResponse Function({Map<String, Object?>? data, List<GraphqlError> errors = [], Map<String, Object?> extensions = {}, Map<String, String> headers = {}, int? statusCode}))
+    copyWith (getter: GraphqlWireResponseCopyWith)
+    data (getter: Map<String, Object?>?)
+    errors (getter: List<GraphqlError>)
+    extensions (getter: Map<String, Object?>)
+    hashCode (getter: int)
+    headers (getter: Map<String, String>)
+    statusCode (getter: int?)
+    == (method: bool Function(Object))
+    toJson (method: Map<String, dynamic> Function())
+    toString (method: String Function())
+    toWire (method: Map<String, Object?> Function({int depth = 0, int maxDepth = 64}))
+  GraphqlWireResponseCopyWith (class extends Object, abstract, interface):
+    call (method: GraphqlWireResponse Function({Map<String, Object?>? data, List<GraphqlError>? errors, Map<String, Object?>? extensions, Map<String, String>? headers, int? statusCode}))
+  GraphqlWireResponseFields (class extends Object, abstract, final):
+    all (static getter: List<ZorphyField<GraphqlWireResponse, Object?>>)
+    data (static const getter: ZorphyField<GraphqlWireResponse, Map<String, Object?>?>)
+    errors (static const getter: ZorphyField<GraphqlWireResponse, List<GraphqlError>>)
+    extensions (static const getter: ZorphyField<GraphqlWireResponse, Map<String, Object?>>)
+    headers (static const getter: ZorphyField<GraphqlWireResponse, Map<String, String>>)
+    statusCode (static const getter: ZorphyField<GraphqlWireResponse, int?>)
+  GraphqlWireResponseLenses (class extends Object, final):
+    new (const constructor: GraphqlWireResponseLenses Function())
+    data (getter: ZorphyLens<GraphqlWireResponse, Map<String, Object?>?>)
+    errors (getter: ZorphyLens<GraphqlWireResponse, List<GraphqlError>>)
+    extensions (getter: ZorphyLens<GraphqlWireResponse, Map<String, Object?>>)
+    headers (getter: ZorphyLens<GraphqlWireResponse, Map<String, String>>)
+    statusCode (getter: ZorphyLens<GraphqlWireResponse, int?>)
+  GraphqlWireResponseMockData (class extends Object):
+    list (static method: List<GraphqlWireResponse> Function({int count = 10}))
+    maybeSingle (static method: GraphqlWireResponse? Function({int depth = 0, int seed = 0}))
+    single (static method: GraphqlWireResponse Function({int depth = 0, int seed = 0}))
+  HeaderInterceptor (class extends GraphqlInterceptor, final):
+    new (const constructor: HeaderInterceptor Function({required Map<String, String> Function(ZfaContext) headers}))
+    headers (getter: Map<String, String> Function(ZfaContext))
+    interceptRequest (method: Future<GraphqlRequest> Function(GraphqlRequest, ZfaContext))
+  HttpGraphqlTransport (class extends Object implements GraphqlTransport, final):
+    new (constructor: HttpGraphqlTransport Function({Client? client, Map<String, String> defaultHeaders = {}, required Uri endpoint, String Function(String)? hashDocument, bool persistedQueries = false}))
+    defaultHeaders (getter: Map<String, String>)
+    endpoint (getter: Uri)
+    isClosed (getter: bool)
+    persistedQueries (getter: bool)
+    close (method: Future<void> Function())
+    send (method: Future<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, {required ZfaContext context}))
+    subscribe (method: Stream<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, {required ZfaContext context}))
+  IdempotentRetryInterceptor (class extends GraphqlInterceptor, final):
+    new (constructor: IdempotentRetryInterceptor Function({Duration backoff = Duration(milliseconds: 200), ZfaClock? clock, int maxAttempts = 3, bool Function(AppFailure)? retryOn}))
+    backoff (getter: Duration)
+    clock (getter: ZfaClock?)
+    maxAttempts (getter: int)
+    retryOn (getter: bool Function(AppFailure)?)
+    intercept (method: Future<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, ZfaContext, Future<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, ZfaContext)))
+  TelemetryInterceptor (class extends GraphqlInterceptor, final):
+    new (const constructor: TelemetryInterceptor Function({GraphqlTelemetrySink? sink}))
+    sink (getter: GraphqlTelemetrySink?)
+    intercept (method: Future<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, ZfaContext, Future<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, ZfaContext)))
+  WebSocketChannelGraphqlSocket (class extends Object implements GraphqlWebSocket, final):
+    new (const constructor: WebSocketChannelGraphqlSocket Function(WebSocketChannel))
+    messages (getter: Stream<Object?>)
+    ready (getter: Future<void>)
+    close (method: Future<void> Function())
+    send (method: void Function(Object?))
+  WsGraphqlTransport (class extends Object implements GraphqlTransport, final):
+    new (constructor: WsGraphqlTransport Function({Duration ackTimeout = Duration(seconds: 10), ZfaClock clock = ZfaSystemClock(), Map<String, Object?> connectionParams = {}, Future<Map<String, Object?>> Function()? connectionParamsProvider, GraphqlWebSocket Function(Uri)? connector, required Uri endpoint, int maxReconnectAttempts = 5, Duration reconnectBackoff = Duration(milliseconds: 200)}))
+    ackTimeout (getter: Duration)
+    activeSubscriptionCount (getter: int)
+    clock (getter: ZfaClock)
+    connectionParams (getter: Map<String, Object?>)
+    connectionParamsProvider (getter: Future<Map<String, Object?>> Function()?)
+    endpoint (getter: Uri)
+    isClosed (getter: bool)
+    maxReconnectAttempts (getter: int)
+    reconnectBackoff (getter: Duration)
+    close (method: Future<void> Function())
+    send (method: Future<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, {required ZfaContext context}))
+    subscribe (method: Stream<Result<GraphqlWireResponse, AppFailure>> Function(GraphqlRequest, {required ZfaContext context}))
+  GraphqlErrorX (extension on GraphqlError):
+    code (getter: String?)
+  GraphqlWireResponseX (extension on GraphqlWireResponse):
+    hasErrors (getter: bool)
+  GraphqlWebSocketConnector (type alias for GraphqlWebSocket Function(Uri))
+package:zuraffa_graphql/testing.dart:
+  FakeGraphqlPort (class extends Object implements GraphqlPort, final):
+    new (constructor: FakeGraphqlPort Function({Duration delay = Duration(seconds: 0), AppFailure? failure, GraphqlResponseEnvelope<Object?>? response, List<GraphqlResponseEnvelope<Object?>>? streamResponses}))
+    delay (getter: Duration)
+    executedDocuments (getter: List<String>)
+    failure (getter: AppFailure?)
+    response (getter: GraphqlResponseEnvelope<Object?>)
+    streamResponses (getter: List<GraphqlResponseEnvelope<Object?>>)
+    subscribedDocuments (getter: List<String>)
+    execute (method: Future<Result<GraphqlResponseEnvelope<TData>, AppFailure>> Function<TVariables, TData>(GraphqlOperation<TVariables, TData>, {required ZfaContext context, TVariables? variables}))
+    subscribe (method: Stream<Result<GraphqlResponseEnvelope<TData>, AppFailure>> Function<TVariables, TData>(GraphqlOperation<TVariables, TData>, {required ZfaContext context, TVariables? variables}))
+  GraphqlCall (class extends Object, final):
+    new (const constructor: GraphqlCall Function({required String document, required GraphqlOperationKind kind, required String? operationName, required bool subscribed, required Map<String, Object?> variables}))
+    document (getter: String)
+    kind (getter: GraphqlOperationKind)
+    operationName (getter: String?)
+    subscribed (getter: bool)
+    variables (getter: Map<String, Object?>)
+  RecordingGraphqlPort (class extends Object implements GraphqlPort, final):
+    new (constructor: RecordingGraphqlPort Function(GraphqlPort))
+    calls (getter: List<GraphqlCall>)
+    delegate (getter: GraphqlPort)
+    execute (method: Future<Result<GraphqlResponseEnvelope<TData>, AppFailure>> Function<TVariables, TData>(GraphqlOperation<TVariables, TData>, {required ZfaContext context, TVariables? variables}))
+    subscribe (method: Stream<Result<GraphqlResponseEnvelope<TData>, AppFailure>> Function<TVariables, TData>(GraphqlOperation<TVariables, TData>, {required ZfaContext context, TVariables? variables}))
+dart:async:
+  Future (referenced)
+  Stream (referenced)
+dart:core:
+  Duration (referenced)
+  List (referenced)
+  Map (referenced)
+  Object (referenced)
+  Set (referenced)
+  StackTrace (referenced)
+  String (referenced)
+  Uri (referenced)
+  bool (referenced)
+  int (referenced)
+package:http/src/client.dart (^1.7.0):
+  Client (referenced)
+package:web_socket_channel/src/channel.dart (^3.0.3):
+  WebSocketChannel (referenced)
+package:zorphy_annotation/src/archetype_bases.dart (^3.9.6):
+  ZorphyBoundedWireEncodable (referenced)
+  ZorphyEntityBase (referenced)
+  ZorphyValueBase (referenced)
+package:zorphy_annotation/src/boundary.dart (^3.9.6):
+  ZorphyBoundaryResult (referenced)
+package:zorphy_annotation/src/lens.dart (^3.9.6):
+  ZorphyLens (referenced)
+package:zorphy_annotation/src/patch.dart (^3.9.6):
+  ZorphyPatch (referenced)
+package:zorphy_annotation/src/zorphy_entity_descriptor.dart (^3.9.6):
+  ZorphyValueDescriptor (referenced)
+package:zorphy_annotation/src/zorphy_field.dart (^3.9.6):
+  ZorphyField (referenced)
+package:zorphy_annotation/src/zorphy_wire_mode.dart (^3.9.6):
+  ZorphyWireMode (referenced)
+package:zuraffa_core/src/durable/module/zfa_module.dart (^8.0.0-dev.51):
+  ZfaModule (referenced)
+package:zuraffa_core/src/durable/sync/zfa_sync_transport.dart (^8.0.0-dev.51):
+  ZfaSyncPull (referenced)
+  ZfaSyncTransport (referenced)
+package:zuraffa_core/src/runtime/context/zfa_clock.dart (^8.0.0-dev.51):
+  ZfaClock (referenced)
+package:zuraffa_core/src/runtime/context/zfa_context.dart (^8.0.0-dev.51):
+  ZfaContext (referenced)
+package:zuraffa_core/src/runtime/failure/app_failure.dart (^8.0.0-dev.51):
+  AppFailure (referenced)
+package:zuraffa_core/src/runtime/failure/result.dart (^8.0.0-dev.51):
+  Result (referenced)
+package:zuraffa_core/src/runtime/pipeline/zfa_middleware.dart (^8.0.0-dev.51):
+  ZfaMiddleware (referenced)
