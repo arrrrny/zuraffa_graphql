@@ -1139,6 +1139,57 @@ void main() {
     );
 
     test(
+      'a loss recorded during the last reconnect attempt is re-entered after it fails',
+      () async {
+        final ready = Completer<void>();
+        final sockets = <FakeGraphqlSocket>[];
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) {
+            final socket = FakeGraphqlSocket(
+              ready: sockets.length == 1 ? ready.future : null,
+            );
+            sockets.add(socket);
+            return socket;
+          },
+          clock: ZfaVirtualClock(1),
+          reconnectBackoff: const Duration(milliseconds: 1),
+          maxReconnectAttempts: 1,
+        );
+        final events = <Result<GraphqlWireResponse, AppFailure>>[];
+        // ignore: cancel_subscriptions
+        final subscription = transport
+            .subscribe(
+              const GraphqlRequest(
+                document: 'subscription { tick }',
+                kind: GraphqlOperationKind.subscription,
+              ),
+              context: ZfaContext.root(),
+            )
+            .listen(events.add);
+        await settle();
+        sockets[0].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await settle();
+        await sockets[0].finish();
+        await settle();
+        expect(sockets, hasLength(2));
+        // The reconnect socket dies while the loop is in flight: the loss is
+        // recorded, then the attempt itself fails and exhausts the budget.
+        sockets[1].emitError(StateError('reconnect socket lost'));
+        await settle();
+        ready.completeError(StateError('no route'));
+        await settle();
+        // The recorded loss runs the loop's finally path: the active
+        // subscription is failed by the exhausted attempt, not left dangling.
+        expect(events.single.errorOrNull, isA<NetworkFailure>());
+        expect(transport.activeSubscriptionCount, 0);
+        await transport.close();
+      },
+    );
+
+    test(
       'a context that expires during reconnect fails the subscription',
       () async {
         final sockets = <FakeGraphqlSocket>[];
@@ -1417,6 +1468,34 @@ void main() {
       expect(socket.ofType('connection_init'), isEmpty);
       await transport.close();
     });
+
+    test(
+      'a cancelled context during the connectionParamsProvider await settles the connect',
+      () async {
+        final cancellation = CancellationToken();
+        final provider = Completer<Map<String, Object?>>();
+        final socket = FakeGraphqlSocket();
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) => socket,
+          connectionParamsProvider: () => provider.future,
+          ackTimeout: const Duration(seconds: 30),
+        );
+        final future = transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(cancellation: cancellation),
+        );
+        await settle();
+        expect(socket.ofType('connection_init'), isEmpty);
+        cancellation.cancel();
+        // The provider never resolves: cancellation alone must settle the
+        // connect promptly instead of waiting for the provider or the ack.
+        final result = await future.timeout(const Duration(seconds: 5));
+        expect(result.errorOrNull, isA<CancelledFailure>());
+        expect(socket.ofType('connection_init'), isEmpty);
+        await transport.close();
+      },
+    );
 
     test('a throwing connectionParamsProvider settles the connect and the next one succeeds', () async {
       final sockets = <FakeGraphqlSocket>[];

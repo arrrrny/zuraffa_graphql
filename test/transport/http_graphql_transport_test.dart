@@ -631,7 +631,11 @@ void main() {
         const GraphqlRequest(document: 'query { x }'),
         context: ZfaContext.root(),
       );
-      expect(result.errorOrNull, isA<NetworkFailure>());
+      // A 400 carrying no recognized GraphQL code is a non-retryable client
+      // failure (GraphqlFailureMapper.fromHttpStatus), not a network one.
+      final failure = result.errorOrNull;
+      expect(failure, isA<UnexpectedFailure>());
+      expect(failure!.isRetryable, isFalse);
       expect(calls, 1);
       await transport.close();
     });
