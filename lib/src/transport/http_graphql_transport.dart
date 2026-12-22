@@ -114,12 +114,17 @@ final class HttpGraphqlTransport implements GraphqlTransport {
       }),
     );
     Timer? deadlineTimer;
+    // The timer runs on real time while `isExpired()` reads the context
+    // clock, so the abort can land before the clock crosses the deadline.
+    // Remember the cause so the verdict does not depend on that race.
+    var deadlineElapsed = false;
     final deadline = context.deadline;
     if (deadline != null) {
       final remaining = deadline.difference(context.clock.now);
       deadlineTimer = Timer(
         remaining.isNegative ? Duration.zero : remaining,
         () {
+          deadlineElapsed = true;
           if (!abortTrigger.isCompleted) abortTrigger.complete();
         },
       );
@@ -209,7 +214,9 @@ final class HttpGraphqlTransport implements GraphqlTransport {
     } on http.RequestAbortedException {
       return Err(
         context.abortFailure ??
-            AppFailure.cancelled(message: 'GraphQL request aborted'),
+            (deadlineElapsed
+                ? AppFailure.timeout(message: 'Deadline exceeded')
+                : AppFailure.cancelled(message: 'GraphQL request aborted')),
       );
     } catch (error, stackTrace) {
       final aborted = context.abortFailure;

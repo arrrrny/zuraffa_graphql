@@ -1444,6 +1444,30 @@ void main() {
       await transport.close();
     });
 
+    test('a cancelled context during the connectionParamsProvider await fails promptly', () async {
+      final provider = Completer<Map<String, Object?>>();
+      final socket = FakeGraphqlSocket();
+      final token = CancellationToken();
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => socket,
+        connectionParamsProvider: () => provider.future,
+        ackTimeout: const Duration(seconds: 30),
+      );
+      final future = transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(cancellation: token),
+      );
+      await settle();
+      // The provider never completes: the context's cancel must win over
+      // the ack wait instead of leaving the handshake wedged.
+      token.cancel('operator');
+      final result = await future.timeout(const Duration(seconds: 5));
+      expect(result.errorOrNull, isA<CancelledFailure>());
+      expect(socket.ofType('connection_init'), isEmpty);
+      await transport.close();
+    });
+
     test('a socket loss during the connectionParamsProvider await returns promptly', () async {
       final provider = Completer<Map<String, Object?>>();
       final socket = FakeGraphqlSocket();

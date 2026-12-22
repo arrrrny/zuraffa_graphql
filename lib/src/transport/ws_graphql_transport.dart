@@ -131,7 +131,6 @@ final class WsGraphqlTransport implements GraphqlTransport {
   int _nextId = 0;
   int _reconnectAttempts = 0;
   bool _reconnecting = false;
-  bool _reconnectPending = false;
   final Map<String, _ActiveSubscription> _active =
       <String, _ActiveSubscription>{};
   final Map<String, Completer<Result<GraphqlWireResponse, AppFailure>>> _unary =
@@ -658,13 +657,10 @@ final class WsGraphqlTransport implements GraphqlTransport {
     // Socket loss while a reconnect attempt is in flight must join the running
     // loop, not start a parallel one: two loops race on _reconnectAttempts,
     // _socket and _connecting and exhaust the attempt budget twice as fast.
-    if (_reconnecting) {
-      // A loss arriving while this loop is still finishing its send round
-      // must be recorded: dropping it would leave active subscriptions with
-      // no socket and no loop to reconnect them.
-      _reconnectPending = true;
-      return;
-    }
+    // A loss arriving while this loop is still finishing its send round is
+    // observed by that loop after the sends (`_socket` is already null), so it
+    // re-enters on its own: joining it here is enough.
+    if (_reconnecting) return;
     _reconnecting = true;
     try {
       while (!_closed &&
@@ -677,9 +673,6 @@ final class WsGraphqlTransport implements GraphqlTransport {
         final connected = await _ensureConnected(context);
         if (connected.isOk) {
           _reconnectAttempts = 0;
-          // A live handshake supersedes any loss recorded while it was in
-          // flight; the socket check below covers a loss during the sends.
-          _reconnectPending = false;
           for (final active in _active.values) {
             _send(<String, Object?>{
               'id': active.id,
@@ -706,10 +699,6 @@ final class WsGraphqlTransport implements GraphqlTransport {
       );
     } finally {
       _reconnecting = false;
-      if (_reconnectPending) {
-        _reconnectPending = false;
-        if (!_closed && _active.isNotEmpty) unawaited(_reconnect());
-      }
     }
   }
 
