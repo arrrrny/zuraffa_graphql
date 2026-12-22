@@ -672,7 +672,6 @@ final class WsGraphqlTransport implements GraphqlTransport {
         final context = _active.values.first.context;
         final connected = await _ensureConnected(context);
         if (connected.isOk) {
-          _reconnectAttempts = 0;
           for (final active in _active.values) {
             _send(<String, Object?>{
               'id': active.id,
@@ -680,7 +679,14 @@ final class WsGraphqlTransport implements GraphqlTransport {
               'payload': active.request.toWire(),
             });
           }
-          if (_socket != null) return;
+          if (_socket != null) {
+            // Only a completed re-subscribe on a live socket resets the
+            // budget. Resetting on the handshake alone lets a socket that
+            // dies during the send round loop forever: every round "succeeds"
+            // and the attempt cap never grows.
+            _reconnectAttempts = 0;
+            return;
+          }
           // The socket died while the re-subscribe frames were written:
           // looping again is what keeps the active subscriptions alive.
           continue;
