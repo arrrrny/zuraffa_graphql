@@ -1215,7 +1215,10 @@ void main() {
               ),
               context: ZfaContext.root(
                 clock: contextClock,
-                deadline: contextClock.now.add(const Duration(seconds: 1)),
+                // Long enough that the real deadline timer cannot fire during
+                // the test: the expiry is the clock advancing past it, which is
+                // exactly the race the reconnect's abort sweep owns.
+                deadline: contextClock.now.add(const Duration(seconds: 30)),
               ),
             )
             .listen(events.add);
@@ -1226,9 +1229,9 @@ void main() {
         await settle();
         expect(transport.activeSubscriptionCount, 1);
         // Expire the context without letting its real deadline timer fire.
-        contextClock.advance(const Duration(seconds: 2));
+        contextClock.advance(const Duration(seconds: 60));
         await sockets[0].finish();
-        await subscription.asFuture<void>();
+        await subscription.asFuture<void>().timeout(const Duration(seconds: 5));
         expect(events.single.errorOrNull, isA<TimeoutFailure>());
         await transport.close();
       },
@@ -1296,7 +1299,10 @@ void main() {
               ),
               context: ZfaContext.root(
                 clock: contextClock,
-                deadline: contextClock.now.add(const Duration(seconds: 1)),
+                // Long enough that the real deadline timer cannot fire during
+                // the test: the expiry is the clock advancing past it, which is
+                // exactly the race the reconnect's abort sweep owns.
+                deadline: contextClock.now.add(const Duration(seconds: 30)),
               ),
             )
             .listen(expiringEvents.add, onDone: expiringDone.complete);
@@ -1317,10 +1323,13 @@ void main() {
         await settle();
         expect(transport.activeSubscriptionCount, 2);
         // The first context expires without its real deadline timer firing.
-        contextClock.advance(const Duration(seconds: 2));
+        contextClock.advance(const Duration(seconds: 60));
         await sockets[0].finish();
         await settle();
-        await expiringDone.future;
+        // Bounded: the sweep must settle the aborted subscription itself, so
+        // a mutant that removes it without delivering the failure is a fast
+        // red instead of a hung suite.
+        await expiringDone.future.timeout(const Duration(seconds: 5));
         expect(expiringEvents.single.errorOrNull, isA<TimeoutFailure>());
         // The sibling's context is live: it must be reconnected, not failed.
         expect(liveEvents, isEmpty);
