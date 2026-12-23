@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# gate-timeout: 5400
 # local_ci.sh — run THIS repo's CI gate locally, the same steps GitHub Actions runs.
 #
 # Why: our private repos have no GitHub Actions budget, so every `ci` run ends in
