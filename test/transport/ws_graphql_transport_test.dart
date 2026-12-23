@@ -1084,6 +1084,69 @@ void main() {
     );
 
     test(
+      'an ack-then-drop server does not reset the reconnect budget',
+      () async {
+        final sockets = <FakeGraphqlSocket>[];
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) {
+            // Sync delivery lets the drop land inside the post-ack send
+            // round: the flapping server this bound must survive.
+            final socket = FakeGraphqlSocket(sync: sockets.isNotEmpty);
+            sockets.add(socket);
+            return socket;
+          },
+          clock: ZfaVirtualClock(1),
+          reconnectBackoff: const Duration(milliseconds: 1),
+          maxReconnectAttempts: 2,
+        );
+        addTearDown(transport.close);
+        final events = <Result<GraphqlWireResponse, AppFailure>>[];
+        // ignore: cancel_subscriptions
+        final subscription = transport
+            .subscribe(
+              const GraphqlRequest(
+                document: 'subscription { tick }',
+                kind: GraphqlOperationKind.subscription,
+              ),
+              context: ZfaContext.root(),
+            )
+            .listen(events.add);
+        await settle();
+        sockets[0].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await settle();
+        await sockets[0].finish();
+        await settle();
+        expect(sockets, hasLength(2));
+
+        // Each reconnect socket acks and is dropped again before the send
+        // round settles: the ack must not refill the attempt budget.
+        sockets[1].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await sockets[1].finish();
+        await settle();
+        expect(sockets, hasLength(3));
+
+        sockets[2].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await sockets[2].finish();
+        await settle();
+
+        // At most the first socket plus one per allowed attempt, and the
+        // subscription fails instead of reconnecting forever.
+        expect(sockets.length, lessThanOrEqualTo(3));
+        expect(events.single.errorOrNull, isA<NetworkFailure>());
+        expect(transport.activeSubscriptionCount, 0);
+        await subscription.cancel();
+        await transport.close();
+      },
+    );
+
+    test(
       'a socket loss during a reconnect attempt does not start a second loop',
       () async {
         final ready = Completer<void>();

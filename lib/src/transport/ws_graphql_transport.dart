@@ -479,7 +479,10 @@ final class WsGraphqlTransport implements GraphqlTransport {
         return Err(outcome);
       }
       _acked = true;
-      _reconnectAttempts = 0;
+      // The attempt budget is NOT reset here: _connect also runs from inside
+      // the reconnect loop (_ensureConnected), and a server that acks then
+      // immediately drops the socket would reset the cap every round. Only a
+      // completed re-subscribe on a live socket resets it (see _reconnect).
       return const Ok<void, AppFailure>(null);
     } catch (error, stackTrace) {
       await _disconnect();
