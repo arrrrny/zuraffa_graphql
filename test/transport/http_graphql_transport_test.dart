@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
+import 'package:zuraffa_core/testing.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
@@ -154,8 +155,15 @@ void main() {
     });
 
     test('a non-2xx status becomes a typed failure', () async {
-      final client = _FakeHttpClient(
-        (request) async => _jsonResponse(
+      var calls = 0;
+      final client = _FakeHttpClient((request) async {
+        calls++;
+        // A non-2xx answer is never retried when APQ is off. Throwing on a
+        // retry keeps that mutant a fast red: a retry loop runs only on
+        // microtasks, so it would starve the event loop and hang the suite
+        // instead of failing it.
+        if (calls > 1) throw StateError('a non-2xx response was retried');
+        return _jsonResponse(
           <String, Object?>{
             'errors': <Object?>[
               <String, Object?>{'message': 'slow down'},
@@ -163,8 +171,8 @@ void main() {
           },
           status: 429,
           headers: <String, String>{'retry-after': '3'},
-        ),
-      );
+        );
+      });
       final transport = HttpGraphqlTransport(
         endpoint: _endpoint,
         client: client,
@@ -178,6 +186,7 @@ void main() {
         (result.errorOrNull! as RateLimitFailure).retryAfter,
         const Duration(seconds: 3),
       );
+      expect(calls, 1);
       await transport.close();
     });
 
@@ -236,13 +245,16 @@ void main() {
     );
 
     test('a 3xx status is an HTTP failure, never a decoded body', () async {
+      var calls = 0;
       final transport = HttpGraphqlTransport(
         endpoint: _endpoint,
-        client: _FakeHttpClient(
-          (request) async => _jsonResponse(<String, Object?>{
+        client: _FakeHttpClient((request) async {
+          calls++;
+          if (calls > 1) throw StateError('a 3xx response was retried');
+          return _jsonResponse(<String, Object?>{
             'data': <String, Object?>{'x': 1},
-          }, status: 300),
-        ),
+          }, status: 300);
+        }),
       );
       final result = await transport.send(
         const GraphqlRequest(document: 'query { x }'),
@@ -250,17 +262,21 @@ void main() {
       );
       final failure = result.errorOrNull! as NetworkFailure;
       expect(failure.statusCode, 300);
+      expect(calls, 1);
       await transport.close();
     });
 
     test('an informational 1xx status is an HTTP failure', () async {
+      var calls = 0;
       final transport = HttpGraphqlTransport(
         endpoint: _endpoint,
-        client: _FakeHttpClient(
-          (request) async => _jsonResponse(<String, Object?>{
+        client: _FakeHttpClient((request) async {
+          calls++;
+          if (calls > 1) throw StateError('a 1xx response was retried');
+          return _jsonResponse(<String, Object?>{
             'data': <String, Object?>{'x': 1},
-          }, status: 199),
-        ),
+          }, status: 199);
+        }),
       );
       final result = await transport.send(
         const GraphqlRequest(document: 'query { x }'),
@@ -268,6 +284,7 @@ void main() {
       );
       final failure = result.errorOrNull! as NetworkFailure;
       expect(failure.statusCode, 199);
+      expect(calls, 1);
       await transport.close();
     });
 
@@ -359,6 +376,34 @@ void main() {
       expect(result.errorOrNull, isA<TimeoutFailure>());
       await transport.close();
     });
+
+    test(
+      'a deadline abort is a timeout even when the clock has not caught up',
+      () async {
+        // The deadline timer runs on real time while `isExpired()` reads the
+        // context clock, so the abort can land before the clock crosses the
+        // deadline. The verdict follows the abort's cause, not that race.
+        final clock = ZfaVirtualClock(1);
+        final client = _FakeHttpClient((request) async {
+          final trigger = (request as http.Abortable).abortTrigger;
+          await trigger;
+          throw http.RequestAbortedException(request.url);
+        });
+        final transport = HttpGraphqlTransport(
+          endpoint: _endpoint,
+          client: client,
+        );
+        final result = await transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(
+            clock: clock,
+            deadline: clock.now.add(const Duration(milliseconds: 50)),
+          ),
+        );
+        expect(result.errorOrNull, isA<TimeoutFailure>());
+        await transport.close();
+      },
+    );
 
     test(
       'a context that goes dead while the body streams drops the answer',
@@ -616,6 +661,9 @@ void main() {
       var calls = 0;
       final client = _FakeHttpClient((request) async {
         calls++;
+        // A retry of this non-retryable answer would recurse forever; fail
+        // the mutant fast instead of hanging the whole suite.
+        if (calls > 1) throw StateError('a non-retryable 400 was retried');
         return _jsonResponse(<String, Object?>{
           'errors': <Object?>[
             <String, Object?>{'message': 'bad input'},
@@ -631,7 +679,11 @@ void main() {
         const GraphqlRequest(document: 'query { x }'),
         context: ZfaContext.root(),
       );
-      expect(result.errorOrNull, isA<NetworkFailure>());
+      // #17: a plain 4xx is a non-retryable client error, not a network
+      // failure - the mapper refines it to UnexpectedFailure.
+      final failure = result.errorOrNull;
+      expect(failure, isA<UnexpectedFailure>());
+      expect(failure!.isRetryable, isFalse);
       expect(calls, 1);
       await transport.close();
     });

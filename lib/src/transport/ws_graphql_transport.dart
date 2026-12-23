@@ -131,7 +131,6 @@ final class WsGraphqlTransport implements GraphqlTransport {
   int _nextId = 0;
   int _reconnectAttempts = 0;
   bool _reconnecting = false;
-  bool _reconnectPending = false;
   final Map<String, _ActiveSubscription> _active =
       <String, _ActiveSubscription>{};
   final Map<String, Completer<Result<GraphqlWireResponse, AppFailure>>> _unary =
@@ -480,7 +479,10 @@ final class WsGraphqlTransport implements GraphqlTransport {
         return Err(outcome);
       }
       _acked = true;
-      _reconnectAttempts = 0;
+      // The attempt budget is NOT reset here: _connect also runs from inside
+      // the reconnect loop (_ensureConnected), and a server that acks then
+      // immediately drops the socket would reset the cap every round. Only a
+      // completed re-subscribe on a live socket resets it (see _reconnect).
       return const Ok<void, AppFailure>(null);
     } catch (error, stackTrace) {
       await _disconnect();
@@ -658,13 +660,10 @@ final class WsGraphqlTransport implements GraphqlTransport {
     // Socket loss while a reconnect attempt is in flight must join the running
     // loop, not start a parallel one: two loops race on _reconnectAttempts,
     // _socket and _connecting and exhaust the attempt budget twice as fast.
-    if (_reconnecting) {
-      // A loss arriving while this loop is still finishing its send round
-      // must be recorded: dropping it would leave active subscriptions with
-      // no socket and no loop to reconnect them.
-      _reconnectPending = true;
-      return;
-    }
+    // A loss arriving while this loop is still finishing its send round is
+    // observed by that loop after the sends (`_socket` is already null), so it
+    // re-enters on its own: joining it here is enough.
+    if (_reconnecting) return;
     _reconnecting = true;
     try {
       while (!_closed &&
@@ -676,10 +675,6 @@ final class WsGraphqlTransport implements GraphqlTransport {
         final context = _active.values.first.context;
         final connected = await _ensureConnected(context);
         if (connected.isOk) {
-          _reconnectAttempts = 0;
-          // A live handshake supersedes any loss recorded while it was in
-          // flight; the socket check below covers a loss during the sends.
-          _reconnectPending = false;
           for (final active in _active.values) {
             _send(<String, Object?>{
               'id': active.id,
@@ -687,7 +682,14 @@ final class WsGraphqlTransport implements GraphqlTransport {
               'payload': active.request.toWire(),
             });
           }
-          if (_socket != null) return;
+          if (_socket != null) {
+            // Only a completed re-subscribe on a live socket resets the
+            // budget. Resetting on the handshake alone lets a socket that
+            // dies during the send round loop forever: every round "succeeds"
+            // and the attempt cap never grows.
+            _reconnectAttempts = 0;
+            return;
+          }
           // The socket died while the re-subscribe frames were written:
           // looping again is what keeps the active subscriptions alive.
           continue;
@@ -706,10 +708,6 @@ final class WsGraphqlTransport implements GraphqlTransport {
       );
     } finally {
       _reconnecting = false;
-      if (_reconnectPending) {
-        _reconnectPending = false;
-        if (!_closed && _active.isNotEmpty) unawaited(_reconnect());
-      }
     }
   }
 
