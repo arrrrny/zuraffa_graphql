@@ -645,6 +645,9 @@ void main() {
       var calls = 0;
       final client = _FakeHttpClient((request) async {
         calls++;
+        // A retry of this non-retryable answer would recurse forever; fail
+        // the mutant fast instead of hanging the whole suite.
+        if (calls > 1) throw StateError('a non-retryable 400 was retried');
         return _jsonResponse(<String, Object?>{
           'errors': <Object?>[
             <String, Object?>{'message': 'bad input'},
