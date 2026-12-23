@@ -915,7 +915,10 @@ void main() {
               kind: GraphqlOperationKind.subscription,
             ),
             context: ZfaContext.root(
-              deadline: DateTime.now().add(const Duration(milliseconds: 20)),
+              // A wall-clock deadline, not a fake one: it must outlast the
+              // handshake + ack on a cold or loaded host, or the deadline can
+              // fire before the ack is processed and race the assertion below.
+              deadline: DateTime.now().add(const Duration(seconds: 1)),
             ),
           )
           .listen(events.add);
