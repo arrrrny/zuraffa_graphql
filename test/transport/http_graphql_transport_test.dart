@@ -155,8 +155,15 @@ void main() {
     });
 
     test('a non-2xx status becomes a typed failure', () async {
-      final client = _FakeHttpClient(
-        (request) async => _jsonResponse(
+      var calls = 0;
+      final client = _FakeHttpClient((request) async {
+        calls++;
+        // A non-2xx answer is never retried when APQ is off. Throwing on a
+        // retry keeps that mutant a fast red: a retry loop runs only on
+        // microtasks, so it would starve the event loop and hang the suite
+        // instead of failing it.
+        if (calls > 1) throw StateError('a non-2xx response was retried');
+        return _jsonResponse(
           <String, Object?>{
             'errors': <Object?>[
               <String, Object?>{'message': 'slow down'},
@@ -164,8 +171,8 @@ void main() {
           },
           status: 429,
           headers: <String, String>{'retry-after': '3'},
-        ),
-      );
+        );
+      });
       final transport = HttpGraphqlTransport(
         endpoint: _endpoint,
         client: client,
@@ -179,6 +186,7 @@ void main() {
         (result.errorOrNull! as RateLimitFailure).retryAfter,
         const Duration(seconds: 3),
       );
+      expect(calls, 1);
       await transport.close();
     });
 
@@ -237,13 +245,16 @@ void main() {
     );
 
     test('a 3xx status is an HTTP failure, never a decoded body', () async {
+      var calls = 0;
       final transport = HttpGraphqlTransport(
         endpoint: _endpoint,
-        client: _FakeHttpClient(
-          (request) async => _jsonResponse(<String, Object?>{
+        client: _FakeHttpClient((request) async {
+          calls++;
+          if (calls > 1) throw StateError('a 3xx response was retried');
+          return _jsonResponse(<String, Object?>{
             'data': <String, Object?>{'x': 1},
-          }, status: 300),
-        ),
+          }, status: 300);
+        }),
       );
       final result = await transport.send(
         const GraphqlRequest(document: 'query { x }'),
@@ -251,17 +262,21 @@ void main() {
       );
       final failure = result.errorOrNull! as NetworkFailure;
       expect(failure.statusCode, 300);
+      expect(calls, 1);
       await transport.close();
     });
 
     test('an informational 1xx status is an HTTP failure', () async {
+      var calls = 0;
       final transport = HttpGraphqlTransport(
         endpoint: _endpoint,
-        client: _FakeHttpClient(
-          (request) async => _jsonResponse(<String, Object?>{
+        client: _FakeHttpClient((request) async {
+          calls++;
+          if (calls > 1) throw StateError('a 1xx response was retried');
+          return _jsonResponse(<String, Object?>{
             'data': <String, Object?>{'x': 1},
-          }, status: 199),
-        ),
+          }, status: 199);
+        }),
       );
       final result = await transport.send(
         const GraphqlRequest(document: 'query { x }'),
@@ -269,6 +284,7 @@ void main() {
       );
       final failure = result.errorOrNull! as NetworkFailure;
       expect(failure.statusCode, 199);
+      expect(calls, 1);
       await transport.close();
     });
 
