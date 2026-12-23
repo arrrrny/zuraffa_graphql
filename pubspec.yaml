@@ -29,9 +29,3 @@ dev_dependencies:
   test: ^1.33.0
   zorphy: ^3.11.1
   zuraffa_mutation_gate: ^0.18.6
-
-# Fleet dev policy: xml pinned to the latest release; sibling fleet
-# checkouts resolve not-yet-published constraints locally.
-# dependency_overrides are stripped on publish.
-dependency_overrides:
-  xml: 7.2.0

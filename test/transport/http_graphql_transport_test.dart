@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
+import 'package:zuraffa_core/testing.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
@@ -361,6 +362,34 @@ void main() {
     });
 
     test(
+      'a deadline abort is a timeout even when the clock has not caught up',
+      () async {
+        // The deadline timer runs on real time while `isExpired()` reads the
+        // context clock, so the abort can land before the clock crosses the
+        // deadline. The verdict follows the abort's cause, not that race.
+        final clock = ZfaVirtualClock(1);
+        final client = _FakeHttpClient((request) async {
+          final trigger = (request as http.Abortable).abortTrigger;
+          await trigger;
+          throw http.RequestAbortedException(request.url);
+        });
+        final transport = HttpGraphqlTransport(
+          endpoint: _endpoint,
+          client: client,
+        );
+        final result = await transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(
+            clock: clock,
+            deadline: clock.now.add(const Duration(milliseconds: 50)),
+          ),
+        );
+        expect(result.errorOrNull, isA<TimeoutFailure>());
+        await transport.close();
+      },
+    );
+
+    test(
       'a context that goes dead while the body streams drops the answer',
       () async {
         final token = CancellationToken();
@@ -616,6 +645,9 @@ void main() {
       var calls = 0;
       final client = _FakeHttpClient((request) async {
         calls++;
+        // A retry of this non-retryable answer would recurse forever; fail
+        // the mutant fast instead of hanging the whole suite.
+        if (calls > 1) throw StateError('a non-retryable 400 was retried');
         return _jsonResponse(<String, Object?>{
           'errors': <Object?>[
             <String, Object?>{'message': 'bad input'},
@@ -631,7 +663,11 @@ void main() {
         const GraphqlRequest(document: 'query { x }'),
         context: ZfaContext.root(),
       );
-      expect(result.errorOrNull, isA<NetworkFailure>());
+      // #17: a plain 4xx is a non-retryable client error, not a network
+      // failure - the mapper refines it to UnexpectedFailure.
+      final failure = result.errorOrNull;
+      expect(failure, isA<UnexpectedFailure>());
+      expect(failure!.isRetryable, isFalse);
       expect(calls, 1);
       await transport.close();
     });

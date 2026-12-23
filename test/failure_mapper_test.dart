@@ -82,6 +82,12 @@ void main() {
         ),
         isA<PolicyDeniedFailure>(),
       );
+      // The status alone decides it: an empty error list must not fall
+      // through to the generic 4xx mapping.
+      expect(
+        GraphqlFailureMapper.fromHttpStatus(403),
+        isA<PolicyDeniedFailure>(),
+      );
     });
 
     test('404 is not found', () {
@@ -159,7 +165,41 @@ void main() {
         }),
         isNull,
       );
+      // 24:00 is out of range even though the minute is valid: the hour is
+      // rejected on its own, not only together with a bad minute.
+      expect(
+        GraphqlFailureMapper.retryAfter(<String, String>{
+          'retry-after': 'Sun, 06 Nov 1994 24:00:00 GMT',
+        }),
+        isNull,
+      );
     });
+
+    test('checks the day against the month it names, not its neighbour', () {
+      // April has 30 days; the month two back (February) has 29 in 2024.
+      // A past date clamps to zero.
+      expect(
+        GraphqlFailureMapper.retryAfter(<String, String>{
+          'retry-after': 'Tue, 30 Apr 2024 00:00:00 GMT',
+        }),
+        Duration.zero,
+      );
+    });
+
+    test(
+      'an RFC 850 two-digit year more than 50 ahead is the past century',
+      () {
+        // 96 reads as 2096 - more than 50 years ahead - so it is 1996. The
+        // leap day proves the century was subtracted: 1996 is a leap year,
+        // 100 AD is not. A past date clamps to zero, a future one would not.
+        expect(
+          GraphqlFailureMapper.retryAfter(<String, String>{
+            'retry-after': 'Tuesday, 29-Feb-96 00:00:00 GMT',
+          }),
+          Duration.zero,
+        );
+      },
+    );
 
     test('matches the Retry-After header case-insensitively', () {
       expect(
