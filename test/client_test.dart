@@ -193,6 +193,51 @@ void main() {
       expect(failure.message, contains('bad decoder'));
     });
 
+    test('a throwing decoder at exactly 400 is an HTTP failure', () async {
+      final transport = FakeTransport(
+        sendHandler: (request) async => const Ok(
+          GraphqlWireResponse(
+            data: <String, Object?>{'name': 'x'},
+            statusCode: 400,
+          ),
+        ),
+      );
+      final client = GraphqlClient(transport: transport);
+      final result = await client.execute(
+        _operation(decode: (data) => throw TimeoutException('slow')),
+        context: ZfaContext.root(),
+      );
+      // The wire status is 4xx, so the HTTP mapping decides - not the
+      // exception's own type: a TimeoutException would be a TimeoutFailure.
+      final failure = result.errorOrNull!;
+      expect(failure, isA<UnexpectedFailure>());
+      expect(failure, isNot(isA<TimeoutFailure>()));
+    });
+
+    test(
+      'a throwing decoder below the 4xx floor normalizes the error',
+      () async {
+        final transport = FakeTransport(
+          sendHandler: (request) async => const Ok(
+            GraphqlWireResponse(
+              data: <String, Object?>{'name': 'x'},
+              statusCode: 200,
+            ),
+          ),
+        );
+        final client = GraphqlClient(transport: transport);
+        final result = await client.execute(
+          _operation(decode: (data) => throw StateError('bad decoder')),
+          context: ZfaContext.root(),
+        );
+        // 200 is not an HTTP failure: the exception mapping decides. A
+        // negative floor would turn every status into one.
+        final failure = result.errorOrNull!;
+        expect(failure, isA<UnexpectedFailure>());
+        expect(failure.message, contains('bad decoder'));
+      },
+    );
+
     test('empty data with errors maps the errors', () async {
       final transport = FakeTransport(
         sendHandler: (request) async => const Ok(
