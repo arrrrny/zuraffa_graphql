@@ -38,7 +38,11 @@ final class GraphqlClient implements GraphqlPort {
     final GraphqlRequest request;
     try {
       request = _requestFor(operation, variables);
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
+      return Err(GraphqlFailureMapper.fromException(error, stackTrace));
+    } on Error catch (error, stackTrace) {
+      return Err(GraphqlFailureMapper.fromException(error, stackTrace));
+    } on AppFailure catch (error, stackTrace) {
       return Err(GraphqlFailureMapper.fromException(error, stackTrace));
     }
     final result = await _chain.run(
@@ -59,7 +63,13 @@ final class GraphqlClient implements GraphqlPort {
     final GraphqlRequest request;
     try {
       request = await _chain.shape(_requestFor(operation, variables), context);
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
+      yield Err(GraphqlFailureMapper.fromException(error, stackTrace));
+      return;
+    } on Error catch (error, stackTrace) {
+      yield Err(GraphqlFailureMapper.fromException(error, stackTrace));
+      return;
+    } on AppFailure catch (error, stackTrace) {
       yield Err(GraphqlFailureMapper.fromException(error, stackTrace));
       return;
     }
@@ -91,22 +101,12 @@ final class GraphqlClient implements GraphqlPort {
       final ZorphyBoundaryResult<TData> decoded;
       try {
         decoded = operation.decodeData(data);
-      } catch (error, stackTrace) {
-        if (wire.errors.isNotEmpty) {
-          return Err(
-            GraphqlFailureMapper.fromGraphqlErrors(
-              wire.errors,
-              statusCode: wire.statusCode,
-            ),
-          );
-        }
-        final status = wire.statusCode;
-        if (status != null && status >= 400) {
-          return Err(
-            GraphqlFailureMapper.fromHttpStatus(status, message: '$error'),
-          );
-        }
-        return Err(GraphqlFailureMapper.fromException(error, stackTrace));
+      } on Exception catch (error, stackTrace) {
+        return Err(_decodeFailure(wire, error, stackTrace));
+      } on Error catch (error, stackTrace) {
+        return Err(_decodeFailure(wire, error, stackTrace));
+      } on AppFailure catch (error, stackTrace) {
+        return Err(_decodeFailure(wire, error, stackTrace));
       }
       switch (decoded) {
         case BoundaryOk<TData>(:final value):
@@ -143,5 +143,23 @@ final class GraphqlClient implements GraphqlPort {
         message: 'GraphQL response carried neither data nor errors',
       ),
     );
+  }
+
+  AppFailure _decodeFailure(
+    GraphqlWireResponse wire,
+    Object error,
+    StackTrace stackTrace,
+  ) {
+    if (wire.errors.isNotEmpty) {
+      return GraphqlFailureMapper.fromGraphqlErrors(
+        wire.errors,
+        statusCode: wire.statusCode,
+      );
+    }
+    final status = wire.statusCode;
+    if (status != null && status >= 400) {
+      return GraphqlFailureMapper.fromHttpStatus(status, message: '$error');
+    }
+    return GraphqlFailureMapper.fromException(error, stackTrace);
   }
 }

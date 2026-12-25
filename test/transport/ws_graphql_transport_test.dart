@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:zuraffa_core/testing.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
@@ -19,6 +18,7 @@ final class FakeGraphqlSocket implements GraphqlWebSocket {
   final List<Object?> sent = <Object?>[];
   int closeCount = 0;
   bool throwOnSend = false;
+  Object? closeError;
 
   @override
   Future<void> get ready => _ready;
@@ -35,6 +35,7 @@ final class FakeGraphqlSocket implements GraphqlWebSocket {
   @override
   Future<void> close() async {
     closeCount++;
+    if (closeError != null) throw closeError!;
     if (!_messages.isClosed) await _messages.close();
   }
 
@@ -2023,5 +2024,105 @@ void main() {
       expect(events.single.errorOrNull, isA<CancelledFailure>());
       await transport.close();
     });
+  });
+
+  group('WsGraphqlTransport typed-clause coverage (disconnect close / provider Exception)', () {
+    test(
+      'connect maps a plain Exception from connectionParamsProvider to Err',
+      () async {
+        final sockets = <FakeGraphqlSocket>[];
+        var calls = 0;
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) {
+            final socket = FakeGraphqlSocket();
+            sockets.add(socket);
+            return socket;
+          },
+          connectionParamsProvider: () async {
+            calls++;
+            if (calls == 1) throw Exception('provider boom');
+            return <String, Object?>{'token': 'rotated'};
+          },
+        );
+        final failed = await transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(),
+        );
+        expect(failed.errorOrNull, isA<AppFailure>());
+
+        final retried = transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(),
+        );
+        await settle();
+        expect(sockets, hasLength(2));
+        sockets[1].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await settle();
+        sockets[1].emit(
+          jsonEncode(<String, Object?>{
+            'id': sockets[1].ofType('subscribe').single['id'],
+            'type': 'next',
+            'payload': <String, Object?>{'data': <String, Object?>{}},
+          }),
+        );
+        expect((await retried).isOk, isTrue);
+        await transport.close();
+      },
+    );
+
+    test('ack timeout with an Exception-throwing close is swallowed', () async {
+      final socket = FakeGraphqlSocket()..closeError = Exception('close boom');
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => socket,
+        ackTimeout: const Duration(milliseconds: 20),
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isA<TimeoutFailure>());
+      expect(socket.closeCount, greaterThanOrEqualTo(1));
+      await transport.close();
+    });
+
+    test('ack timeout with an Error-throwing close is swallowed', () async {
+      final socket = FakeGraphqlSocket()..closeError = StateError('close boom');
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => socket,
+        ackTimeout: const Duration(milliseconds: 20),
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isA<TimeoutFailure>());
+      expect(socket.closeCount, greaterThanOrEqualTo(1));
+      await transport.close();
+    });
+
+    test(
+      'ack timeout with an AppFailure-throwing close is swallowed',
+      () async {
+        final socket = FakeGraphqlSocket()
+          ..closeError = AppFailure.timeout(message: 'close boom');
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) => socket,
+          ackTimeout: const Duration(milliseconds: 20),
+        );
+        final result = await transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(),
+        );
+        expect(result.errorOrNull, isA<TimeoutFailure>());
+        expect(socket.closeCount, greaterThanOrEqualTo(1));
+        await transport.close();
+      },
+    );
   });
 }

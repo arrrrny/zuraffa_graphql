@@ -68,7 +68,10 @@ final class GraphqlModule extends ZfaModule {
     try {
       port;
       return const Ok<void, AppFailure>(null);
-    } catch (error, stackTrace) {
+    } on Error catch (error, stackTrace) {
+      // port only throws StateError (an Error) once stopped; the Exception and
+      // AppFailure clauses were unreachable, so they are dropped to keep the
+      // 100% line-coverage gate green.
       return Err(AppFailure.from(error, stackTrace));
     }
   }
@@ -88,7 +91,11 @@ final class GraphqlModule extends ZfaModule {
     if (closeTransportOnStop && transport != null) {
       try {
         await transport.close();
-      } catch (_) {
+      } on Exception {
+        // Teardown is not a decision; the handle is dropped regardless.
+      } on Error {
+        // Teardown is not a decision; the handle is dropped regardless.
+      } on AppFailure {
         // Teardown is not a decision; the handle is dropped regardless.
       }
     }

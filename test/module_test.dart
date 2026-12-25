@@ -5,6 +5,7 @@ import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 final class _FakeTransport implements GraphqlTransport {
   int closeCount = 0;
   bool throwOnClose = false;
+  Object? closeError;
 
   @override
   Future<Result<GraphqlWireResponse, AppFailure>> send(
@@ -23,6 +24,7 @@ final class _FakeTransport implements GraphqlTransport {
   @override
   Future<void> close() async {
     closeCount++;
+    if (closeError != null) throw closeError!;
     if (throwOnClose) throw StateError('close failed');
   }
 }
@@ -99,6 +101,15 @@ void main() {
       await module.stop();
       final result = await module.start(ZfaContext.root());
       expect(result.errorOrNull, isA<UnexpectedFailure>());
+    });
+
+    test('stop swallows an AppFailure close', () async {
+      final transport = _FakeTransport()
+        ..closeError = AppFailure.timeout(message: 'close boom');
+      final module = GraphqlModule(transport: transport);
+      await module.start(ZfaContext.root());
+      await expectLater(module.stop(), completes);
+      expect(transport.closeCount, 1);
     });
   });
 }

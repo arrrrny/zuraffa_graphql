@@ -218,7 +218,15 @@ final class HttpGraphqlTransport implements GraphqlTransport {
                 ? AppFailure.timeout(message: 'Deadline exceeded')
                 : AppFailure.cancelled(message: 'GraphQL request aborted')),
       );
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
+      final aborted = context.abortFailure;
+      if (aborted != null) return Err(aborted);
+      return Err(GraphqlFailureMapper.fromException(error, stackTrace));
+    } on Error catch (error, stackTrace) {
+      final aborted = context.abortFailure;
+      if (aborted != null) return Err(aborted);
+      return Err(GraphqlFailureMapper.fromException(error, stackTrace));
+    } on AppFailure catch (error, stackTrace) {
       final aborted = context.abortFailure;
       if (aborted != null) return Err(aborted);
       return Err(GraphqlFailureMapper.fromException(error, stackTrace));

@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
-import 'package:zuraffa_core/testing.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
@@ -827,6 +826,108 @@ void main() {
           .toList();
       expect(events, hasLength(1));
       expect(events.single.errorOrNull, isA<UnexpectedFailure>());
+      await transport.close();
+    });
+  });
+
+  group('HttpGraphqlTransport typed-clause coverage (abort variants)', () {
+    test('an AppFailure from the client maps when not aborted', () async {
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: _FakeHttpClient(
+          (request) async => throw AppFailure.timeout(message: 'boom'),
+        ),
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isA<AppFailure>());
+      await transport.close();
+    });
+
+    test(
+      'an AppFailure from the client maps to the abort when aborted in flight',
+      () async {
+        final token = CancellationToken();
+        final client = _FakeHttpClient((request) async {
+          final trigger = (request as http.Abortable).abortTrigger;
+          await trigger;
+          throw AppFailure.timeout(message: 'boom');
+        });
+        final transport = HttpGraphqlTransport(
+          endpoint: _endpoint,
+          client: client,
+        );
+        final future = transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(cancellation: token),
+        );
+        token.cancel('operator');
+        final result = await future;
+        expect(result.errorOrNull, isA<AppFailure>());
+        await transport.close();
+      },
+    );
+
+    test(
+      'an Exception from the client maps to the abort when aborted in flight',
+      () async {
+        final token = CancellationToken();
+        final client = _FakeHttpClient((request) async {
+          final trigger = (request as http.Abortable).abortTrigger;
+          await trigger;
+          throw Exception('boom');
+        });
+        final transport = HttpGraphqlTransport(
+          endpoint: _endpoint,
+          client: client,
+        );
+        final future = transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(cancellation: token),
+        );
+        token.cancel('operator');
+        final result = await future;
+        expect(result.errorOrNull, isA<AppFailure>());
+        await transport.close();
+      },
+    );
+
+    test(
+      'an Error from the client maps to the abort when aborted in flight',
+      () async {
+        final token = CancellationToken();
+        final client = _FakeHttpClient((request) async {
+          final trigger = (request as http.Abortable).abortTrigger;
+          await trigger;
+          throw StateError('boom');
+        });
+        final transport = HttpGraphqlTransport(
+          endpoint: _endpoint,
+          client: client,
+        );
+        final future = transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(cancellation: token),
+        );
+        token.cancel('operator');
+        final result = await future;
+        expect(result.errorOrNull, isA<AppFailure>());
+        await transport.close();
+      },
+    );
+
+    test('an Error from the client maps when not aborted', () async {
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: _FakeHttpClient((request) async => throw StateError('boom')),
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isA<AppFailure>());
       await transport.close();
     });
   });
