@@ -484,7 +484,13 @@ final class WsGraphqlTransport implements GraphqlTransport {
       // immediately drops the socket would reset the cap every round. Only a
       // completed re-subscribe on a live socket resets it (see _reconnect).
       return const Ok<void, AppFailure>(null);
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
+      await _disconnect();
+      return Err(GraphqlFailureMapper.fromException(error, stackTrace));
+    } on Error catch (error, stackTrace) {
+      await _disconnect();
+      return Err(GraphqlFailureMapper.fromException(error, stackTrace));
+    } on AppFailure catch (error, stackTrace) {
       await _disconnect();
       return Err(GraphqlFailureMapper.fromException(error, stackTrace));
     }
@@ -746,7 +752,11 @@ final class WsGraphqlTransport implements GraphqlTransport {
     _acked = false;
     try {
       await socket?.close();
-    } catch (_) {
+    } on Exception {
+      // Teardown is not a decision: a socket already gone is still released.
+    } on Error {
+      // Teardown is not a decision: a socket already gone is still released.
+    } on AppFailure {
       // Teardown is not a decision: a socket already gone is still released.
     }
   }
