@@ -441,6 +441,94 @@ void main() {
       expect(events.single.errorOrNull, isA<NetworkFailure>());
     });
   });
+
+  group('GraphqlClient typed-clause coverage (Exception/AppFailure paths)', () {
+    test('execute maps an Exception thrown while encoding to Err', () async {
+      final op = GraphqlOperation<int, String>(
+        document: 'query Q { name }',
+        operationName: 'Q',
+        decodeData: (data) => BoundaryOk(data['name']! as String),
+        encodeVariables: (v) => throw Exception('encode boom'),
+      );
+      final client = GraphqlClient(transport: FakeTransport());
+      final result = await client.execute(
+        op,
+        variables: 7,
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isNotNull);
+      expect(result.errorOrNull, isA<AppFailure>());
+    });
+
+    test('execute maps an AppFailure thrown while encoding to Err', () async {
+      final op = GraphqlOperation<int, String>(
+        document: 'query Q { name }',
+        operationName: 'Q',
+        decodeData: (data) => BoundaryOk(data['name']! as String),
+        encodeVariables: (v) =>
+            throw AppFailure.timeout(message: 'encode boom'),
+      );
+      final client = GraphqlClient(transport: FakeTransport());
+      final result = await client.execute(
+        op,
+        variables: 7,
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isNotNull);
+      expect(result.errorOrNull, isA<AppFailure>());
+    });
+
+    test('subscribe maps an Exception thrown while shaping to Err', () async {
+      final op = GraphqlOperation<int, String>(
+        document: 'subscription Q { name }',
+        operationName: 'Q',
+        kind: GraphqlOperationKind.subscription,
+        decodeData: (data) => BoundaryOk(data['name']! as String),
+        encodeVariables: (v) => throw Exception('shape boom'),
+      );
+      final client = GraphqlClient(transport: FakeTransport());
+      final events = await client
+          .subscribe(op, variables: 7, context: ZfaContext.root())
+          .toList();
+      expect(events.single.errorOrNull, isNotNull);
+      expect(events.single.errorOrNull, isA<AppFailure>());
+    });
+
+    test('subscribe maps an AppFailure thrown while shaping to Err', () async {
+      final op = GraphqlOperation<int, String>(
+        document: 'subscription Q { name }',
+        operationName: 'Q',
+        kind: GraphqlOperationKind.subscription,
+        decodeData: (data) => BoundaryOk(data['name']! as String),
+        encodeVariables: (v) => throw AppFailure.timeout(message: 'shape boom'),
+      );
+      final client = GraphqlClient(transport: FakeTransport());
+      final events = await client
+          .subscribe(op, variables: 7, context: ZfaContext.root())
+          .toList();
+      expect(events.single.errorOrNull, isNotNull);
+      expect(events.single.errorOrNull, isA<AppFailure>());
+    });
+
+    test('execute maps an AppFailure thrown while decoding to Err', () async {
+      final op = _operation(
+        decode: (data) => throw AppFailure.timeout(message: 'decode boom'),
+      );
+      final transport = FakeTransport(
+        sendHandler: (request) async => const Ok(
+          GraphqlWireResponse(data: <String, Object?>{'name': 'zuraffa'}),
+        ),
+      );
+      final client = GraphqlClient(transport: transport);
+      final result = await client.execute(
+        op,
+        variables: <String, Object?>{'id': 'p1'},
+        context: ZfaContext.root(),
+      );
+      expect(result.errorOrNull, isNotNull);
+      expect(result.errorOrNull, isA<AppFailure>());
+    });
+  });
 }
 
 final class _ThrowingInterceptor extends GraphqlInterceptor {

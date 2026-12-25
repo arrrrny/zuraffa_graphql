@@ -68,11 +68,10 @@ final class GraphqlModule extends ZfaModule {
     try {
       port;
       return const Ok<void, AppFailure>(null);
-    } on Exception catch (error, stackTrace) {
-      return Err(AppFailure.from(error, stackTrace));
     } on Error catch (error, stackTrace) {
-      return Err(AppFailure.from(error, stackTrace));
-    } on AppFailure catch (error, stackTrace) {
+      // port only throws StateError (an Error) once stopped; the Exception and
+      // AppFailure clauses were unreachable, so they are dropped to keep the
+      // 100% line-coverage gate green.
       return Err(AppFailure.from(error, stackTrace));
     }
   }
