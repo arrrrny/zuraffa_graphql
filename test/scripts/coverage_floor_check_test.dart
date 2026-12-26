@@ -41,6 +41,25 @@ END_OF_RECORD
       expect(reason!, contains('below'));
     });
 
+    test('fails when below-floor coverage would round up to the floor', () {
+      // 99996/100000 = 99.996% rounds to 100.00 at 2 decimals but is genuinely
+      // below the 100.00 floor: the check must compare unrounded, so this must
+      // fail. The old rounded compare would have rounded up and passed.
+      final lcov = _writeTemp(
+        'lcov.info',
+        [
+          'SF:lib/src/a.dart',
+          ...List.generate(99996, (index) => 'DA:${index + 1},1'),
+          ...List.generate(4, (index) => 'DA:${99997 + index},0'),
+          'END_OF_RECORD',
+        ].join('\n'),
+      );
+      final floor = _writeTemp('floor.txt', '100.00\n');
+      final reason = checkCoverageFloor(lcovPath: lcov, floorPath: floor);
+      expect(reason, isNotNull);
+      expect(reason!, contains('below'));
+    });
+
     test('ignores generated files when computing coverage', () {
       final lcov = _writeTemp('lcov.info', '''
 SF:lib/src/gen.g.dart

@@ -2,8 +2,8 @@
 //
 // Reads a coverage lcov report and the committed coverage-floor.txt, computes
 // the line coverage over hand-written lib/ code the same way the 100% gate
-// (scripts/coverage_check.dart) does - generated *.g.dart / *.zorphy.dart /
-// *.g.theme.dart and `coverage:ignore`-marked lines exempt - and exits
+// (scripts/coverage_check.dart) does - generated *.g.dart / *.zorphy.dart
+// and `coverage:ignore`-marked lines exempt - and exits
 // non-zero when the report is missing, empty (total == 0), or falls below the
 // committed floor. The floor is ratchet-only: this check never lowers it and
 // never raises it automatically - a human moves the number up as coverage
@@ -17,9 +17,7 @@ import 'dart:io';
 
 /// Whether [path] is generated output rather than hand-written source.
 bool _isGenerated(String path) =>
-    path.endsWith('.zorphy.dart') ||
-    path.endsWith('.g.dart') ||
-    path.endsWith('.g.theme.dart');
+    path.endsWith('.zorphy.dart') || path.endsWith('.g.dart');
 
 /// Lines of [path] exempted by the `package:coverage` markers
 /// (`coverage:ignore-line`, `coverage:ignore-start`/`ignore-end` and
@@ -111,7 +109,7 @@ String? checkCoverageFloor({
   if (cov.total == 0) {
     return 'coverage_floor_check: coverage report $lcovPath contains no lines';
   }
-  final computed = double.parse((100 * cov.hit / cov.total).toStringAsFixed(2));
+  final computed = 100 * cov.hit / cov.total;
   if (computed < floor) {
     return 'coverage_floor_check: ${computed.toStringAsFixed(2)}% '
         '(${cov.hit}/${cov.total} lines) is below the floor '
