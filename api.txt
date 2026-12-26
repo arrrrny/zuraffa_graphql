@@ -139,6 +139,10 @@ abstract final class GraphqlPersistedQuery
 ==============================================================================
 # lib/src/transport/ws_graphql_transport.dart
 ==============================================================================
+
+==============================================================================
+# lib/src/transport/ws_graphql_transport/socket.dart
+==============================================================================
 abstract interface class GraphqlWebSocket
   Future<void> get ready;
   Stream<Object?> get messages;
@@ -151,6 +155,18 @@ final class WebSocketChannelGraphqlSocket
   void send(Object? message);
   Future<void> close();
 typedef GraphqlWebSocketConnector = GraphqlWebSocket Function(Uri endpoint);
+
+==============================================================================
+# lib/src/transport/ws_graphql_transport/wire.dart
+==============================================================================
+
+==============================================================================
+# lib/src/transport/ws_graphql_transport/internal.dart
+==============================================================================
+
+==============================================================================
+# lib/src/transport/ws_graphql_transport/transport.dart
+==============================================================================
 final class WsGraphqlTransport
   WsGraphqlTransport({required this.endpoint, GraphqlWebSocketConnector? connector, this.connectionParams = const <String, Object?>{}, this.connectionParamsProvider, this.clock = const ZfaSystemClock(), this.reconnectBackoff = const Duration(milliseconds: 200), this.maxReconnectAttempts = 5, this.ackTimeout = const Duration(seconds: 10)});
   Uri endpoint;
