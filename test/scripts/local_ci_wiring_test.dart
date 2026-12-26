@@ -5,7 +5,7 @@
 //     zuraffa_ci guard (ZURAFFA_CI_VERSION pin, satisfaction via
 //     `zci version --satisfies`, activation remedy);
 //   * scripts/local_ci.sh sources that engine, guards ZURAFFA_CI_VERSION
-//     defaulting to ^1.5.7, and delegates to zuraffa_ci:local_ci, still
+//     defaulting to ^1.5.8, and delegates to zuraffa_ci:local_ci, still
 //     declaring its gate-timeout budget;
 //   * .github/workflows/ci.yml calls arrrrny/zuraffa_ci reusable-dart.yml
 //     pinned to a full commit SHA and keeps every repo-specific gate
@@ -74,12 +74,12 @@ void main() {
       },
     );
 
-    test('scripts/local_ci.sh defaults the engine pin to ^1.5.7 and keeps the gate budget', () {
+    test('scripts/local_ci.sh defaults the engine pin to ^1.5.8 and keeps the gate budget', () {
       final body = _read('scripts/local_ci.sh');
       expect(
         body,
-        contains(r': "${ZURAFFA_CI_VERSION:=^1.5.7}"'),
-        reason: 'ZURAFFA_CI_VERSION must default to ^1.5.7',
+        contains(r': "${ZURAFFA_CI_VERSION:=^1.5.8}"'),
+        reason: 'ZURAFFA_CI_VERSION must default to ^1.5.8',
       );
       expect(
         body,

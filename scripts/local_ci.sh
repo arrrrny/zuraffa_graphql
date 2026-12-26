@@ -3,7 +3,7 @@
 # local_ci.sh — run THIS repository's CI gate locally through the standardized
 # zuraffa_ci engine, with the engine version guarded.
 #
-# Standardized onto zuraffa_ci ^1.5.7 (issue #41): this no longer embeds a
+# Standardized onto zuraffa_ci ^1.5.8 (issue #41): this no longer embeds a
 # runner — it sources the canonical engine guard, ensures a zuraffa_ci that
 # satisfies ZURAFFA_CI_VERSION is globally activated, and delegates to
 # `zuraffa_ci:local_ci`, which reads .github/workflows at run time (so the
@@ -17,8 +17,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PATH="${PUB_CACHE:-$HOME/.pub-cache}/bin:$PATH"
 export PATH
 
-# The engine pin this repo standardizes on (issue #41: ^1.5.7).
-: "${ZURAFFA_CI_VERSION:=^1.5.7}"
+# The engine pin this repo standardizes on (issue #41: ^1.5.8).
+: "${ZURAFFA_CI_VERSION:=^1.5.8}"
 export ZURAFFA_CI_VERSION
 
 # Per-step hard ceiling. zuraffa_ci defaults one step to 45m, below one
