@@ -25,6 +25,10 @@
     <file>lib/src/transport/http_graphql_transport.dart</file>
     <file>lib/src/transport/persisted_query.dart</file>
     <file>lib/src/transport/ws_graphql_transport.dart</file>
+    <file>lib/src/transport/ws_graphql_transport/socket.dart</file>
+    <file>lib/src/transport/ws_graphql_transport/wire.dart</file>
+    <file>lib/src/transport/ws_graphql_transport/internal.dart</file>
+    <file>lib/src/transport/ws_graphql_transport/transport.dart</file>
     <file>lib/src/wire/graphql_error.dart</file>
     <file>lib/src/wire/graphql_request.dart</file>
     <file>lib/src/wire/graphql_response.dart</file>

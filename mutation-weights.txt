@@ -11,7 +11,11 @@ lib/src/sync/graphql_sync_transport.dart 4
 lib/src/transport/graphql_transport.dart 0
 lib/src/transport/http_graphql_transport.dart 39
 lib/src/transport/persisted_query.dart 48
-lib/src/transport/ws_graphql_transport.dart 151
+lib/src/transport/ws_graphql_transport.dart 0
+lib/src/transport/ws_graphql_transport/socket.dart 2
+lib/src/transport/ws_graphql_transport/wire.dart 3
+lib/src/transport/ws_graphql_transport/internal.dart 26
+lib/src/transport/ws_graphql_transport/transport.dart 128
 lib/src/wire/graphql_error.dart 11
 lib/src/wire/graphql_request.dart 1
 lib/src/wire/graphql_response.dart 2
