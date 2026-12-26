@@ -7,21 +7,19 @@ on:
   workflow_dispatch:
 
 jobs:
-  analyze:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dart-lang/setup-dart@v1
-        with:
-          sdk: stable
-      - name: Resolve dependencies
-        run: dart pub get
-      - name: Verify formatting
-        run: dart format --set-exit-if-changed lib test scripts
-      - name: Analyze (strict, fatal infos)
-        run: dart analyze --fatal-infos
+  # Standard pure-Dart package gate — analyze, format, manifest-check and the
+  # test suite — from the pinned zuraffa_ci reusable workflow. The caller
+  # declares zuraffa_ci in dev_dependencies, so `dart run zuraffa_ci:zci`
+  # resolves from its own package config (see the reusable workflow header).
+  # Pinned to the full commit SHA of zuraffa_ci v1.5.7.
+  dart:
+    uses: arrrrny/zuraffa_ci/.github/workflows/reusable-dart.yml@b104cb46db9ba942a1c5b1728276f7532f0b2d0f
 
-  test:
+  # Repo-specific gate: the 100% line-coverage gate and the fail-closed coverage
+  # floor ratchet. The reusable test job runs a plain `dart test` and does not
+  # enforce coverage, so this gate stays a job of its own (moved here from the
+  # former test job; nothing is dropped).
+  coverage:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
