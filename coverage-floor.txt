@@ -1,0 +1,17 @@
+# coverage-floor.txt - ratchet-only line-coverage floor for lib/
+# Tracks arrrrny/zuraffa#2510.
+#
+# Measured: 2026-12-26 on Linux x86_64 (Debian GNU/Linux 13, Dart 3.14.0 -
+# ubuntu-latest-compatible), commit d88e6638e8a7f4ef176bc70fd4bb415d54f7ae80.
+# Scope: hand-written lib/ lines, generated *.g.dart / *.zorphy.dart /
+# *.g.theme.dart and coverage-ignore-marked lines excluded (the same
+# executable-line set scripts/coverage_check.dart measures; the 5 excluded
+# lines are the abstract-spec "never instantiated" ranges in lib/src/wire/):
+# 897/897 lines = 100.00%.
+#
+# CI (scripts/coverage_floor_check.dart, wired in .github/workflows/ci.yml)
+# exits non-zero when coverage/lcov.info is missing, has total == 0, or falls
+# below this number. The floor is ratchet-only: it is never lowered by the
+# check, and it is never raised automatically - a human moves the number up
+# as coverage grows.
+100.00

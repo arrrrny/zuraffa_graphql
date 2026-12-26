@@ -32,6 +32,10 @@ jobs:
         run: dart pub get
       - name: Test with 100% line coverage gate
         run: ./scripts/coverage_gate.sh
+      - name: Enforce coverage floor (fail-closed)
+        # Fails when coverage/lcov.info is missing, has total == 0, or drops
+        # below the committed coverage-floor.txt ratchet (100.00).
+        run: dart run scripts/coverage_floor_check.dart coverage/lcov.info coverage-floor.txt
 
   security:
     runs-on: ubuntu-latest
