@@ -409,7 +409,7 @@ Future<void> _runReq02() async {
     );
 
     // Partial response retains both data and errors.
-    final partialTransport = HttpGraphqlTransport(
+    final GraphqlTransport partialTransport = HttpGraphqlTransport(
       endpoint: endpoint('partial'),
     );
     final partialWire = (await partialTransport.send(
@@ -848,6 +848,12 @@ Future<void> _runReq04() async {
   try {
     var tokenSeq = 0;
     final wsUri = Uri.parse('ws://127.0.0.1:${server.port}/graphql');
+    GraphqlWebSocket connector(Uri endpoint) => WebSocketChannelGraphqlSocket(
+      WebSocketChannel.connect(
+        endpoint,
+        protocols: const <String>['graphql-transport-ws'],
+      ),
+    );
     final transport = WsGraphqlTransport(
       endpoint: wsUri,
       reconnectBackoff: const Duration(milliseconds: 20),
@@ -856,12 +862,7 @@ Future<void> _runReq04() async {
         tokenSeq++;
         return <String, Object?>{'token': 'ws-token-$tokenSeq'};
       },
-      connector: (endpoint) => WebSocketChannelGraphqlSocket(
-        WebSocketChannel.connect(
-          endpoint,
-          protocols: const <String>['graphql-transport-ws'],
-        ),
-      ),
+      connector: connector,
     );
 
     // Unary query over WS.
