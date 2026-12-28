@@ -65,7 +65,7 @@ jobs:
       - name: Resolve dependencies
         run: dart pub get
       - name: Activate the Zuraffa toolchain
-        run: dart pub global activate zuraffa_codegen 8.0.0-dev.51
+        run: dart pub global activate zuraffa_codegen 8.0.0-dev.70
       - name: Proof chain (ZFA boundary rules)
         run: zfa proof check
       - name: TDD evidence audit
