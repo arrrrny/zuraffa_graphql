@@ -386,7 +386,7 @@ final class GraphqlRequest
 abstract interface class GraphqlRequestCopyWith {
   GraphqlRequest call({
     String? document,
-    String? operationName,
+    Object? operationName = _sentinel,
     GraphqlOperationKind? kind,
     Map<String, Object?>? variables,
     Map<String, String>? headers,

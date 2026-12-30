@@ -330,7 +330,7 @@ final class GraphqlRequest
   Map<String, dynamic> toJson();
   ZorphyLens<GraphqlRequest, Object?>? resolvePath(String pointer);
 abstract interface class GraphqlRequestCopyWith
-  GraphqlRequest call({String? document, String? operationName, GraphqlOperationKind? kind, Map<String, Object?>? variables, Map<String, String>? headers, Map<String, Object?>? extensions, List<GraphqlUpload>? uploads, bool? idempotent});
+  GraphqlRequest call({String? document, Object? operationName = _sentinel, GraphqlOperationKind? kind, Map<String, Object?>? variables, Map<String, String>? headers, Map<String, Object?>? extensions, List<GraphqlUpload>? uploads, bool? idempotent});
 class GraphqlRequestMockData
   GraphqlRequest single({int seed = 0, int depth = 0});
   GraphqlRequest? maybeSingle({int seed = 0, int depth = 0});
@@ -406,7 +406,7 @@ final class GraphqlWireResponse
   Map<String, dynamic> toJson();
   ZorphyLens<GraphqlWireResponse, Object?>? resolvePath(String pointer);
 abstract interface class GraphqlWireResponseCopyWith
-  GraphqlWireResponse call({Map<String, Object?>? data, List<GraphqlError>? errors, Map<String, Object?>? extensions, Map<String, String>? headers, int? statusCode});
+  GraphqlWireResponse call({Object? data = _sentinel, List<GraphqlError>? errors, Map<String, Object?>? extensions, Map<String, String>? headers, Object? statusCode = _sentinel});
 class GraphqlWireResponseMockData
   GraphqlWireResponse single({int seed = 0, int depth = 0});
   GraphqlWireResponse? maybeSingle({int seed = 0, int depth = 0});

@@ -338,11 +338,11 @@ final class GraphqlWireResponse
 
 abstract interface class GraphqlWireResponseCopyWith {
   GraphqlWireResponse call({
-    Map<String, Object?>? data,
+    Object? data = _sentinel,
     List<GraphqlError>? errors,
     Map<String, Object?>? extensions,
     Map<String, String>? headers,
-    int? statusCode,
+    Object? statusCode = _sentinel,
   });
 }
 
