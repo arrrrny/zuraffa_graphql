@@ -4,8 +4,12 @@ on:
   push:
     branches: [master]
   pull_request:
+    types: [opened, synchronize, reopened, closed]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   # Standard pure-Dart package gate — analyze, format, manifest-check and the
   # test suite — from the pinned zuraffa_ci reusable workflow. The caller
@@ -13,6 +17,7 @@ jobs:
   # resolves from its own package config (see the reusable workflow header).
   # Pinned to the full commit SHA of zuraffa_ci v1.5.7.
   dart:
+    if: github.event.action != 'closed'
     uses: arrrrny/zuraffa_ci/.github/workflows/reusable-dart.yml@b104cb46db9ba942a1c5b1728276f7532f0b2d0f
 
   # Repo-specific gate: the 100% line-coverage gate and the fail-closed coverage
@@ -20,6 +25,7 @@ jobs:
   # enforce coverage, so this gate stays a job of its own (moved here from the
   # former test job; nothing is dropped).
   coverage:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +42,7 @@ jobs:
         run: dart run scripts/coverage_floor_check.dart coverage/lcov.info coverage-floor.txt
 
   security:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +59,7 @@ jobs:
         run: dart pub publish --dry-run
 
   proof:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       # The TDD audit walks this branch's commits, so it needs the base
@@ -70,28 +78,3 @@ jobs:
         run: zfa proof check
       - name: TDD evidence audit
         run: zfa tdd verify --branch --base origin/master
-
-  mutation:
-    # The sweep is the expensive gate: it runs the suite once per mutant. It
-    # gates every push to master (and a manual run), sharded so one shard is
-    # minutes, not hours; a PR pays the cheaper coverage gate above.
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dart-lang/setup-dart@v1
-        with:
-          sdk: stable
-      - name: Resolve dependencies
-        run: dart pub get
-      - name: Mutation gate (shard ${{ matrix.shard }}/4)
-        # `--run` is not a flag: in zuraffa_mutation_gate >= 0.11 it is an
-        # option taking a config path, so `--run --shard N/4` fed the literal
-        # string `--shard` to mutation_test. A bare sweep (no --report) of the
-        # shard slice is what the gate wants; --weights keeps the slices
-        # balanced by mutant mass.
-        run: ./scripts/mutation_gate.sh --shard ${{ matrix.shard }}/4 --out mutation-out/shard-${{ matrix.shard }} --weights mutation-weights.txt

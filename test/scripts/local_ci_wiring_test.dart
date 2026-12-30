@@ -123,8 +123,9 @@ void main() {
         contains('zfa proof check'),
         reason: 'the proof-chain/TDD job must be preserved',
       );
+      final mutation = _read('.github/workflows/mutation.yml');
       expect(
-        body,
+        mutation,
         contains('mutation_gate.sh'),
         reason: 'the mutation shards must be preserved',
       );
