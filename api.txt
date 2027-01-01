@@ -45,7 +45,7 @@ final class TelemetryInterceptor
   GraphqlTelemetrySink? sink;
   Future<Result<GraphqlWireResponse, AppFailure>> intercept(GraphqlRequest input, ZfaContext context, ZfaNext<GraphqlRequest, GraphqlWireResponse> next);
 final class GraphqlInterceptorChain
-  GraphqlInterceptorChain({required this.interceptors});
+  GraphqlInterceptorChain({required List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> interceptors});
   List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> interceptors;
   Future<Result<GraphqlWireResponse, AppFailure>> run(GraphqlRequest request, ZfaContext context, {required ZfaHandler<GraphqlRequest, GraphqlWireResponse> handler});
   Future<GraphqlRequest> shape(GraphqlRequest request, ZfaContext context);
