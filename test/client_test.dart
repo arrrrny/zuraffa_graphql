@@ -600,6 +600,122 @@ void main() {
       expect(result.errorOrNull, isA<AppFailure>());
     });
   });
+
+  group('GraphqlClient error boundary totality (issue 54)', () {
+    test(
+      'execute with a throwing AuthTokenInterceptor returns an Err AppFailure',
+      () async {
+        final client = GraphqlClient(
+          transport: FakeTransport(),
+          interceptors: <ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>[
+            AuthTokenInterceptor(
+              token: () async => throw Exception('vault down'),
+            ),
+          ],
+        );
+        final result = await client.execute(
+          _operation(),
+          context: ZfaContext.root(),
+        );
+        expect(result.isErr, isTrue);
+        expect(result.errorOrNull, isA<AppFailure>());
+      },
+    );
+
+    test(
+      'execute with a throwing interceptor returns Err(UnexpectedFailure)',
+      () async {
+        final client = GraphqlClient(
+          transport: FakeTransport(),
+          interceptors: <ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>[
+            _ThrowingInterceptor(),
+          ],
+        );
+        final result = await client.execute(
+          _operation(),
+          context: ZfaContext.root(),
+        );
+        expect(result.errorOrNull, isA<UnexpectedFailure>());
+      },
+    );
+
+    test(
+      'execute with a transport that throws returns Err(UnexpectedFailure)',
+      () async {
+        final client = GraphqlClient(
+          transport: FakeTransport(
+            sendHandler: (request) async => throw StateError('boom'),
+          ),
+        );
+        final result = await client.execute(
+          _operation(),
+          context: ZfaContext.root(),
+        );
+        expect(result.errorOrNull, isA<UnexpectedFailure>());
+      },
+    );
+
+    test(
+      'execute with an aborted encode returns Err(CancelledFailure)',
+      () async {
+        final op = GraphqlOperation<int, String>(
+          document: 'query Q { name }',
+          decodeData: (data) => const BoundaryOk('x'),
+          encodeVariables: (v) => throw const ZfaContextAbortedException(
+            CancelledFailure(message: 'stop'),
+          ),
+        );
+        final client = GraphqlClient(transport: FakeTransport());
+        final result = await client.execute(
+          op,
+          variables: 7,
+          context: ZfaContext.root(),
+        );
+        expect(result.errorOrNull, isA<CancelledFailure>());
+        expect(result.errorOrNull!.message, 'stop');
+      },
+    );
+
+    test(
+      'subscribe with an aborted interceptor yields Err(TimeoutFailure)',
+      () async {
+        final client = GraphqlClient(
+          transport: FakeTransport(),
+          interceptors: <ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>[
+            _AbortingInterceptor(),
+          ],
+        );
+        final events = await client
+            .subscribe(
+              _operation(kind: GraphqlOperationKind.subscription),
+              context: ZfaContext.root(),
+            )
+            .toList();
+        expect(events.single.errorOrNull, isA<TimeoutFailure>());
+        expect(events.single.errorOrNull!.message, 'slow');
+      },
+    );
+
+    test(
+      'subscribe with a transport stream error yields one Err and closes',
+      () async {
+        final client = GraphqlClient(
+          transport: FakeTransport(
+            subscribeHandler: (request) =>
+                Stream.error(StateError('stream boom')),
+          ),
+        );
+        final events = await client
+            .subscribe(
+              _operation(kind: GraphqlOperationKind.subscription),
+              context: ZfaContext.root(),
+            )
+            .toList();
+        expect(events, hasLength(1));
+        expect(events.single.errorOrNull, isA<UnexpectedFailure>());
+      },
+    );
+  });
 }
 
 final class _ThrowingInterceptor extends GraphqlInterceptor {
@@ -609,5 +725,15 @@ final class _ThrowingInterceptor extends GraphqlInterceptor {
     ZfaContext context,
   ) async {
     throw StateError('cannot shape');
+  }
+}
+
+final class _AbortingInterceptor extends GraphqlInterceptor {
+  @override
+  Future<GraphqlRequest> interceptRequest(
+    GraphqlRequest request,
+    ZfaContext context,
+  ) async {
+    throw const ZfaContextAbortedException(TimeoutFailure(message: 'slow'));
   }
 }
