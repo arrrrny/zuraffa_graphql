@@ -165,6 +165,35 @@ void main() {
       await transport.close();
     });
 
+    test('keeps extensions.code when the message is mistyped', () async {
+      final client = _FakeHttpClient(
+        (request) async => _jsonResponse(<String, Object?>{
+          'data': <String, Object?>{'x': 1},
+          'errors': <Object?>[
+            <String, Object?>{
+              'message': 42,
+              'extensions': <String, Object?>{'code': 'X'},
+            },
+          ],
+        }),
+      );
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+      );
+
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+
+      final wire = result.valueOrNull!;
+      expect(wire.errors, hasLength(1));
+      expect(wire.errors[0].message, contains('Malformed GraphQL error'));
+      expect(wire.errors[0].code, 'X');
+      await transport.close();
+    });
+
     test('a non-2xx status becomes a typed failure', () async {
       var calls = 0;
       final client = _FakeHttpClient((request) async {
