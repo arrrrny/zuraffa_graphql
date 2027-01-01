@@ -563,67 +563,6 @@ final class WsGraphqlTransport implements GraphqlTransport {
     unawaited(_reconnect());
   }
 
-  Future<void> _reconnect() async {
-    // Socket loss while a reconnect attempt is in flight must join the running
-    // loop, not start a parallel one: two loops race on _reconnectAttempts,
-    // _socket and _connecting and exhaust the attempt budget twice as fast.
-    // A loss arriving while this loop is still finishing its send round is
-    // observed by that loop after the sends (`_socket` is already null), so it
-    // re-enters on its own: joining it here is enough.
-    if (_reconnecting) return;
-    _reconnecting = true;
-    try {
-      while (!_closed &&
-          _active.isNotEmpty &&
-          _reconnectAttempts < maxReconnectAttempts) {
-        _reconnectAttempts++;
-        await clock.sleep(reconnectBackoff * _reconnectAttempts);
-        if (_closed || _active.isEmpty) return;
-        final context = _active.values.first.context;
-        final connected = await _ensureConnected(context);
-        if (connected.isOk) {
-          var allResent = true;
-          for (final active in _active.values) {
-            if (!_sendTo(this, <String, Object?>{
-              'id': active.id,
-              'type': 'subscribe',
-              'payload': active.request.toWire(),
-            })) {
-              allResent = false;
-              break;
-            }
-          }
-          if (allResent && _socket != null) {
-            // Only a completed re-subscribe on a live socket resets the
-            // budget. Resetting on the handshake alone lets a socket that
-            // dies during the send round loop forever: every round "succeeds"
-            // and the attempt cap never grows.
-            _reconnectAttempts = 0;
-            return;
-          }
-          // At least one re-subscribe frame was not written (or the socket
-          // died mid-round): looping again keeps the active subscriptions
-          // alive without refilling the attempt budget.
-          continue;
-        }
-        // The first context can be done (cancelled, expired) while its
-        // siblings are still live: fail ONLY those, and let the next round
-        // reconnect the live ones. A shared reconnect never poisons them.
-        _failAbortedActive(_active);
-      }
-      if (_active.isEmpty) return;
-      _failActive(
-        _active,
-        AppFailure.network(
-          message: 'GraphQL WebSocket reconnect attempts exhausted',
-          reason: NetworkFailureReason.reset,
-        ),
-      );
-    } finally {
-      _reconnecting = false;
-    }
-  }
-
   Future<void> _disconnect() async {
     await _socketSubscription?.cancel();
     _socketSubscription = null;

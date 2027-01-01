@@ -1460,6 +1460,87 @@ void main() {
       },
     );
 
+    test('a later subscription gets a fresh reconnect budget after an episode exhausts', () async {
+      final sockets = <FakeGraphqlSocket>[];
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (endpoint) {
+          // Socket 1 is the first reconnect attempt and its handshake never
+          // routes, so the first episode exhausts on its own; every later
+          // socket is a normal, routable connection.
+          final socket = FakeGraphqlSocket(
+            ready: sockets.length == 1
+                ? Future<void>.error(StateError('no route'))
+                : null,
+          );
+          sockets.add(socket);
+          return socket;
+        },
+        clock: ZfaVirtualClock(1),
+        reconnectBackoff: const Duration(milliseconds: 1),
+        maxReconnectAttempts: 1,
+      );
+      addTearDown(transport.close);
+      const request = GraphqlRequest(
+        document: 'subscription { tick }',
+        kind: GraphqlOperationKind.subscription,
+      );
+
+      // First subscription: socket 0 acked, then dropped. The one allowed
+      // reconnect attempt (socket 1) never routes, so the episode exhausts
+      // and the first subscription fails.
+      final firstEvents = <Result<GraphqlWireResponse, AppFailure>>[];
+      // ignore: cancel_subscriptions
+      final firstSub = transport
+          .subscribe(request, context: ZfaContext.root())
+          .listen(firstEvents.add);
+      await settle();
+      sockets[0].emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+      await settle();
+      await sockets[0].finish();
+      await settle();
+      expect(sockets, hasLength(2));
+      expect(firstEvents.single.errorOrNull, isA<NetworkFailure>());
+      expect(transport.activeSubscriptionCount, 0);
+
+      // A later subscription on the same still-open transport must get a
+      // FULL reconnect budget. It connects directly (socket 2, not through
+      // _reconnect); when socket 2 drops, a fresh episode must create
+      // socket 3 and re-subscribe instead of inheriting the exhausted budget.
+      final secondEvents = <Result<GraphqlWireResponse, AppFailure>>[];
+      // ignore: cancel_subscriptions
+      final secondSub = transport
+          .subscribe(request, context: ZfaContext.root())
+          .listen(secondEvents.add);
+      await settle();
+      expect(sockets, hasLength(3)); // socket 2: direct connect, not _reconnect
+      sockets[2].emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+      await settle();
+      await sockets[2].finish();
+      await settle();
+
+      // With the reset, the dropped socket 2 triggers a fresh reconnect
+      // episode: socket 3 is created, acked, and re-subscribes the live
+      // subscription. Without the reset the budget is still spent, so
+      // _reconnect exits immediately and fails the second subscription with
+      // 'reconnect attempts exhausted' and no socket 3.
+      expect(sockets, hasLength(4));
+      // _ensureConnected waits for the new socket's ack before re-subscribing,
+      // so ack socket 3 and let the episode send the re-subscribe frame.
+      sockets[3].emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+      await settle();
+      expect(
+        sockets[3].ofType('subscribe'),
+        hasLength(1),
+      ); // re-subscribe frame
+      expect(secondEvents, isEmpty); // second subscription still alive
+      expect(transport.activeSubscriptionCount, 1);
+
+      await secondSub.cancel();
+      await firstSub.cancel();
+      await transport.close();
+    });
+
     test(
       'a failed re-subscribe on reconnect does not reset the budget',
       () async {
