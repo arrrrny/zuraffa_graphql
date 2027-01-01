@@ -490,6 +490,25 @@ void main() {
       expect(failure.code, 'SYNC_CURSOR_REJECTED');
       expect(failure.message, contains('stale cursor'));
     });
+
+    test('a rate-limited error preserves Retry-After and scope', () {
+      final failure = GraphqlFailureMapper.fromGraphqlErrors(
+        <GraphqlError>[
+          const GraphqlError(
+            message: 'slow down',
+            extensions: <String, Object?>{'code': 'RATE_LIMITED'},
+          ),
+        ],
+        headers: <String, String>{'Retry-After': '30'},
+        requestUri: Uri.parse('https://api.example.com/graphql'),
+      );
+      expect(failure, isA<RateLimitFailure>());
+      expect(
+        (failure as RateLimitFailure).retryAfter,
+        const Duration(seconds: 30),
+      );
+      expect(failure.scope, 'api.example.com');
+    });
   });
 
   group('GraphqlFailureMapper.fromException', () {

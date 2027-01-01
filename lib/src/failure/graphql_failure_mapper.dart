@@ -99,6 +99,8 @@ abstract final class GraphqlFailureMapper {
   static AppFailure fromGraphqlErrors(
     List<GraphqlError> errors, {
     int? statusCode,
+    Map<String, String> headers = const <String, String>{},
+    Uri? requestUri,
   }) {
     final message = errors.isEmpty
         ? 'GraphQL request failed'
@@ -108,7 +110,15 @@ abstract final class GraphqlFailureMapper {
       message: message,
       statusCode: statusCode,
     );
-    if (mapped != null) return mapped;
+    if (mapped != null) {
+      if (mapped is RateLimitFailure) {
+        return mapped.copyWith(
+          retryAfter: retryAfter(headers),
+          scope: requestUri?.host,
+        );
+      }
+      return mapped;
+    }
     return AppFailure.network(
       message: message,
       statusCode: statusCode,
@@ -275,6 +285,8 @@ abstract final class GraphqlFailureMapper {
         return AppFailure.notFound(message: message, code: code);
       case 'CONFLICT':
         return AppFailure.conflict(message: message, code: code);
+      case 'SYNC_CURSOR_REJECTED':
+        return AppFailure.syncCursorRejected(message: message, code: code);
       case 'RATE_LIMITED':
       case 'TOO_MANY_REQUESTS':
         return AppFailure.rateLimit(message: message, code: code);

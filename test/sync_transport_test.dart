@@ -111,7 +111,7 @@ void main() {
       () async {
         final transport = GraphqlSyncTransport<FakeEntity, String>(
           port: FakeGraphqlPort(
-            response: GraphqlResponseEnvelope<Object?>(
+            response: const GraphqlResponseEnvelope<Object?>(
               data: ZfaSyncPull<FakeEntity, String>(
                 patches: <String, ZorphyPatch<FakeEntity>>{
                   'e1': FakePatch('partial'),
@@ -221,7 +221,7 @@ void main() {
     test('a partial push carrying an error is an Err, not Ok', () async {
       final transport = GraphqlSyncTransport<FakeEntity, String>(
         port: FakeGraphqlPort(
-          response: GraphqlResponseEnvelope<Object?>(
+          response: const GraphqlResponseEnvelope<Object?>(
             data: null,
             errors: <GraphqlError>[
               GraphqlError(
@@ -236,10 +236,9 @@ void main() {
         pushOperation: _pushOperation(),
       );
 
-      final result = await transport.push(
-        <String, ZorphyPatch<FakeEntity>>{'e1': const FakePatch('local')},
-        idempotencyKey: 'batch-1',
-      );
+      final result = await transport.push(<String, ZorphyPatch<FakeEntity>>{
+        'e1': const FakePatch('local'),
+      }, idempotencyKey: 'batch-1');
 
       expect(result.isOk, isFalse);
       expect(result.errorOrNull, isA<ConflictFailure>());
