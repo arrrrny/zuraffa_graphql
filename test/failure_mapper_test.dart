@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:test/test.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
@@ -485,6 +486,26 @@ void main() {
         GraphqlFailureMapper.fromException(TimeoutException('slow')),
         isA<TimeoutFailure>(),
       );
+    });
+
+    test(
+      'normalizes a WebSocketChannelException to a retryable network failure',
+      () {
+        final failure = GraphqlFailureMapper.fromException(
+          WebSocketChannelException('handshake failed'),
+        );
+        expect(failure, isA<NetworkFailure>());
+        expect(failure.isRetryable, isTrue);
+        expect((failure as NetworkFailure).reason, NetworkFailureReason.reset);
+      },
+    );
+
+    test('normalizes a WebSocketChannelException wrapping a TimeoutException '
+        'to a timeout', () {
+      final failure = GraphqlFailureMapper.fromException(
+        WebSocketChannelException.from(TimeoutException('slow')),
+      );
+      expect(failure, isA<TimeoutFailure>());
     });
 
     test('normalizes an unknown error', () {

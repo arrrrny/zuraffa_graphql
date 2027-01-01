@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
@@ -315,6 +316,52 @@ void main() {
         context: ZfaContext.root(),
       );
       expect(result.errorOrNull, isA<UnexpectedFailure>());
+      await transport.close();
+    });
+
+    test(
+      'a socket ready failing with a WebSocketChannelException is a retryable '
+      'network failure',
+      () async {
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) => FakeGraphqlSocket(
+            ready: Future<void>.error(
+              WebSocketChannelException('handshake failed'),
+            ),
+          ),
+        );
+        final result = await transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(),
+        );
+        final failure = result.errorOrNull!;
+        expect(failure, isA<NetworkFailure>());
+        expect(failure.isRetryable, isTrue);
+        expect((failure as NetworkFailure).reason, NetworkFailureReason.reset);
+        await transport.close();
+      },
+    );
+
+    test('a socket stream error with a WebSocketChannelException fails the '
+        'pending call retryably', () async {
+      final socket = FakeGraphqlSocket();
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => socket,
+      );
+      final future = transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      await settle();
+      socket.emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+      await settle();
+      socket.emitError(WebSocketChannelException('reset'));
+      final failure = (await future).errorOrNull!;
+      expect(failure, isA<NetworkFailure>());
+      expect(failure.isRetryable, isTrue);
+      expect((failure as NetworkFailure).reason, NetworkFailureReason.reset);
       await transport.close();
     });
 
