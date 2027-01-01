@@ -2519,6 +2519,64 @@ void main() {
   });
 
   group('WsGraphqlTransport connect fencing', () {
+    test(
+      'a hung connect fails on connectTimeout and the transport recovers',
+      () async {
+        final ready = Completer<void>();
+        final sockets = <FakeGraphqlSocket>[];
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (uri) {
+            final socket = FakeGraphqlSocket(
+              ready: sockets.isEmpty ? ready.future : null,
+            );
+            sockets.add(socket);
+            return socket;
+          },
+          connectTimeout: const Duration(milliseconds: 50),
+          ackTimeout: const Duration(seconds: 10),
+        );
+        addTearDown(transport.close);
+        final started = DateTime.now();
+        final first = await transport
+            .send(
+              const GraphqlRequest(document: 'query { first }'),
+              context: ZfaContext.root(),
+            )
+            .timeout(const Duration(seconds: 5));
+        expect(
+          DateTime.now().difference(started),
+          lessThan(const Duration(seconds: 1)),
+        );
+        expect(first.errorOrNull, isA<TimeoutFailure>());
+        expect(transport.isClosed, isFalse);
+        expect(sockets[0].closeCount, greaterThanOrEqualTo(1));
+        // The abandoned socket's late-ready is inert once the fence fired.
+        ready.complete();
+        // Recovery: a fresh socket connects and serves the operation.
+        final second = transport.send(
+          const GraphqlRequest(document: 'query { second }'),
+          context: ZfaContext.root(),
+        );
+        await settle();
+        sockets[1].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await settle();
+        sockets[1].emit(
+          jsonEncode(<String, Object?>{
+            'id': sockets[1].ofType('subscribe').single['id'],
+            'type': 'next',
+            'payload': <String, Object?>{
+              'data': <String, Object?>{'ok': 1},
+            },
+          }),
+        );
+        expect((await second).isOk, isTrue);
+        expect(sockets[1].closeCount, 0);
+      },
+    );
+
     test('a hung connect resolves to CancelledFailure when the context is cancelled', () async {
       final ready = Completer<void>();
       final socket = FakeGraphqlSocket(ready: ready.future);
