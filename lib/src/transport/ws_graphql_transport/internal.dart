@@ -3,17 +3,19 @@ part of '../ws_graphql_transport.dart';
 /// Sends [message] over [transport], reporting whether it reached the socket.
 ///
 /// A `false` answer means the message was NOT written: the transport is
-/// closed, the socket is already gone, or the sink closed underneath the
-/// write. Callers that own a pending completer must settle it themselves.
+/// closed, the socket is already gone, the sink closed underneath the write,
+/// or the message could not be JSON-encoded. Callers that own a pending
+/// completer must settle it themselves.
 bool _sendTo(WsGraphqlTransport transport, Map<String, Object?> message) {
   final socket = transport._socket;
   if (transport._closed || socket == null) return false;
   try {
     socket.send(jsonEncode(message));
     return true;
-  } on StateError {
-    // The sink closed between the state check and the write; the socket
-    // loss handler already owns the pending state.
+  } on Object {
+    // A non-JSON-encodable payload throws an [Error] (not an [Exception]) and
+    // a socket can be gone underneath the state check; either way the message
+    // did not go out. The socket loss handler already owns the pending state.
     return false;
   }
 }

@@ -221,17 +221,31 @@ final class WsGraphqlTransport implements GraphqlTransport {
           return;
         }
         id = '${_nextId++}';
+        final sent = _sendTo(this, <String, Object?>{
+          'id': id,
+          'type': 'subscribe',
+          'payload': request.toWire(),
+        });
+        if (!sent) {
+          // The socket was lost between the connection check and this write,
+          // and nothing would ever be delivered. Do not register an active
+          // entry for a subscription that was never sent; fail the stream
+          // instead of leaving it open with a stale entry.
+          fail(
+            AppFailure.network(
+              message:
+                  'GraphQL WebSocket lost before the subscription was sent',
+              reason: NetworkFailureReason.reset,
+            ),
+          );
+          return;
+        }
         _active[id!] = _ActiveSubscription(
           id: id!,
           request: request,
           context: context,
           controller: controller,
         );
-        _sendTo(this, <String, Object?>{
-          'id': id,
-          'type': 'subscribe',
-          'payload': request.toWire(),
-        });
         // A live subscription observes its context for its whole life: a
         // cancel or an elapsed deadline after the handshake still ends it.
         // The scope is released with the subscription (see [release]).
@@ -542,14 +556,18 @@ final class WsGraphqlTransport implements GraphqlTransport {
         final context = _active.values.first.context;
         final connected = await _ensureConnected(context);
         if (connected.isOk) {
+          var allResent = true;
           for (final active in _active.values) {
-            _sendTo(this, <String, Object?>{
+            if (!_sendTo(this, <String, Object?>{
               'id': active.id,
               'type': 'subscribe',
               'payload': active.request.toWire(),
-            });
+            })) {
+              allResent = false;
+              break;
+            }
           }
-          if (_socket != null) {
+          if (allResent && _socket != null) {
             // Only a completed re-subscribe on a live socket resets the
             // budget. Resetting on the handshake alone lets a socket that
             // dies during the send round loop forever: every round "succeeds"
@@ -557,8 +575,9 @@ final class WsGraphqlTransport implements GraphqlTransport {
             _reconnectAttempts = 0;
             return;
           }
-          // The socket died while the re-subscribe frames were written:
-          // looping again is what keeps the active subscriptions alive.
+          // At least one re-subscribe frame was not written (or the socket
+          // died mid-round): looping again keeps the active subscriptions
+          // alive without refilling the attempt budget.
           continue;
         }
         // The first context can be done (cancelled, expired) while its
