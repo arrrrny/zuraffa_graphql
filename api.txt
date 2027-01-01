@@ -121,10 +121,11 @@ abstract interface class GraphqlTransport
 # lib/src/transport/http_graphql_transport.dart
 ==============================================================================
 final class HttpGraphqlTransport
-  HttpGraphqlTransport({required this.endpoint, http.Client? client, this.defaultHeaders = const <String, String>{}, this.persistedQueries = false, String Function(String document)? hashDocument});
+  HttpGraphqlTransport({required this.endpoint, http.Client? client, this.defaultHeaders = const <String, String>{}, this.persistedQueries = false, String Function(String document)? hashDocument, this.maxResponseBytes = 16777216});
   Uri endpoint;
   Map<String, String> defaultHeaders;
   bool persistedQueries;
+  int maxResponseBytes;
   bool get isClosed;
   Future<Result<GraphqlWireResponse, AppFailure>> send(GraphqlRequest request, {required ZfaContext context});
   Stream<Result<GraphqlWireResponse, AppFailure>> subscribe(GraphqlRequest request, {required ZfaContext context});
