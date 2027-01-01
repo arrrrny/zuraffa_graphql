@@ -113,14 +113,14 @@ final class HttpGraphqlTransport implements GraphqlTransport {
       }),
     );
     Timer? deadlineTimer;
-    // The timer runs on real time while `isExpired()` reads the context
-    // clock, so the abort can land before the clock crosses the deadline.
-    // Remember the cause so the verdict does not depend on that race.
+    // The timer runs on the context clock, so it fires exactly when the clock
+    // crosses the deadline; the abort trigger carries the cause so the verdict
+    // does not depend on that race.
     var deadlineElapsed = false;
     final deadline = context.deadline;
     if (deadline != null) {
       final remaining = deadline.difference(context.clock.now);
-      deadlineTimer = Timer(
+      deadlineTimer = context.clock.createTimer(
         remaining.isNegative ? Duration.zero : remaining,
         () {
           deadlineElapsed = true;
