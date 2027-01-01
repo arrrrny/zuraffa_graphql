@@ -10,6 +10,11 @@ import 'graphql_error.dart';
 /// violation into its parent. A rejected entry becomes a placeholder naming
 /// the bad value instead: an error the server sent must not vanish, and the
 /// rest of the response must still decode.
+///
+/// A rejected entry keeps the fields the failure mapper needs — `message`
+/// when it is a string and `extensions` when it is a map — and only the
+/// mistyped fields are dropped. An entry that carries no `extensions` map
+/// stays a placeholder naming the bad value.
 GraphqlError decodeErrorEntry(Object? entry) {
   if (entry is Map) {
     final wire = <String, Object?>{
@@ -17,6 +22,24 @@ GraphqlError decodeErrorEntry(Object? entry) {
     };
     final result = GraphqlError.fromWire(wire);
     if (result case BoundaryOk<GraphqlError>(:final value)) return value;
+    // A mistyped path/locations must not cost the entry its code: the
+    // failure mapper and the auth interceptor decide on message + code.
+    // An entry that carries an extensions map keeps it (and a string
+    // message) even though a sibling field mistyped; one without a code
+    // stays a placeholder naming the bad value.
+    final rawExtensions = wire['extensions'];
+    if (rawExtensions is Map) {
+      final rawMessage = wire['message'];
+      return GraphqlError(
+        message: rawMessage is String
+            ? rawMessage
+            : 'Malformed GraphQL error: $entry',
+        extensions: <String, Object?>{
+          for (final field in rawExtensions.entries)
+            field.key.toString(): field.value,
+        },
+      );
+    }
   }
   return GraphqlError(message: 'Malformed GraphQL error: $entry');
 }

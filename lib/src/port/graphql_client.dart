@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:zuraffa_core/zuraffa_core.dart';
 
 import '../failure/graphql_failure_mapper.dart';
@@ -37,6 +39,8 @@ final class GraphqlClient implements GraphqlPort {
     final GraphqlRequest request;
     try {
       request = _requestFor(operation, variables);
+    } on ZfaContextAbortedException catch (aborted) {
+      return Err(aborted.failure);
     } on Exception catch (error, stackTrace) {
       return Err(GraphqlFailureMapper.fromException(error, stackTrace));
     } on Error catch (error, stackTrace) {
@@ -44,11 +48,28 @@ final class GraphqlClient implements GraphqlPort {
     } on AppFailure catch (error, stackTrace) {
       return Err(GraphqlFailureMapper.fromException(error, stackTrace));
     }
-    final result = await _chain.run(
-      request,
-      context,
-      handler: (input, ctx) => transport.send(input, context: ctx),
-    );
+    // `on AppFailure` below is unreachable by construction: `ZfaPipeline.run`
+    // converts any AppFailure thrown by a middleware or the transport into an
+    // Err before execute observes it (zuraffa_core
+    // runtime/pipeline/zfa_middleware.dart :104-106). It is kept as defense in
+    // depth for a future chain that bypasses the pipeline; the coverage gate
+    // exempts its two unreachable lines.
+    final Result<GraphqlWireResponse, AppFailure> result;
+    try {
+      result = await _chain.run(
+        request,
+        context,
+        handler: (input, ctx) => transport.send(input, context: ctx),
+      );
+    } on Exception catch (error, stackTrace) {
+      return Err(GraphqlFailureMapper.fromException(error, stackTrace));
+    } on Error catch (error, stackTrace) {
+      return Err(GraphqlFailureMapper.fromException(error, stackTrace));
+      // coverage:ignore-start
+    } on AppFailure catch (error, stackTrace) {
+      return Err(GraphqlFailureMapper.fromException(error, stackTrace));
+    }
+    // coverage:ignore-end
     return result.flatMap((wire) => _decode(operation, wire));
   }
 
@@ -62,6 +83,9 @@ final class GraphqlClient implements GraphqlPort {
     final GraphqlRequest request;
     try {
       request = await _chain.shape(_requestFor(operation, variables), context);
+    } on ZfaContextAbortedException catch (aborted) {
+      yield Err(aborted.failure);
+      return;
     } on Exception catch (error, stackTrace) {
       yield Err(GraphqlFailureMapper.fromException(error, stackTrace));
       return;
@@ -74,7 +98,27 @@ final class GraphqlClient implements GraphqlPort {
     }
     yield* transport
         .subscribe(request, context: context)
-        .map((result) => result.flatMap((wire) => _decode(operation, wire)));
+        .map((result) => result.flatMap((wire) => _decode(operation, wire)))
+        .transform(
+          StreamTransformer<
+            Result<GraphqlResponseEnvelope<TData>, AppFailure>,
+            Result<GraphqlResponseEnvelope<TData>, AppFailure>
+          >.fromHandlers(
+            handleError:
+                (
+                  Object error,
+                  StackTrace stackTrace,
+                  EventSink<Result<GraphqlResponseEnvelope<TData>, AppFailure>>
+                  sink,
+                ) {
+                  sink.add(
+                    Err<GraphqlResponseEnvelope<TData>, AppFailure>(
+                      GraphqlFailureMapper.fromException(error, stackTrace),
+                    ),
+                  );
+                },
+          ),
+        );
   }
 
   GraphqlRequest _requestFor<TVariables, TData>(
@@ -119,6 +163,15 @@ final class GraphqlClient implements GraphqlPort {
             ),
           );
         case BoundaryErr<TData>(:final violations, :final targetType):
+          if (wire.errors.isNotEmpty) {
+            return Err(
+              GraphqlFailureMapper.fromGraphqlErrors(
+                wire.errors,
+                statusCode: wire.statusCode,
+                headers: wire.headers,
+              ),
+            );
+          }
           return Err(
             AppFailure.boundaryViolation(
               message:
@@ -134,6 +187,7 @@ final class GraphqlClient implements GraphqlPort {
         GraphqlFailureMapper.fromGraphqlErrors(
           wire.errors,
           statusCode: wire.statusCode,
+          headers: wire.headers,
         ),
       );
     }
@@ -153,6 +207,7 @@ final class GraphqlClient implements GraphqlPort {
       return GraphqlFailureMapper.fromGraphqlErrors(
         wire.errors,
         statusCode: wire.statusCode,
+        headers: wire.headers,
       );
     }
     final status = wire.statusCode;

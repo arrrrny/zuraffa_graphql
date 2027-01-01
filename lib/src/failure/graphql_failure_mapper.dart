@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 
 import '../wire/graphql_error.dart';
@@ -99,6 +102,8 @@ abstract final class GraphqlFailureMapper {
   static AppFailure fromGraphqlErrors(
     List<GraphqlError> errors, {
     int? statusCode,
+    Map<String, String> headers = const <String, String>{},
+    Uri? requestUri,
   }) {
     final message = errors.isEmpty
         ? 'GraphQL request failed'
@@ -108,7 +113,15 @@ abstract final class GraphqlFailureMapper {
       message: message,
       statusCode: statusCode,
     );
-    if (mapped != null) return mapped;
+    if (mapped != null) {
+      if (mapped is RateLimitFailure) {
+        return mapped.copyWith(
+          retryAfter: retryAfter(headers),
+          scope: requestUri?.host,
+        );
+      }
+      return mapped;
+    }
     return AppFailure.network(
       message: message,
       statusCode: statusCode,
@@ -119,11 +132,29 @@ abstract final class GraphqlFailureMapper {
 
   /// Normalizes a raw exception thrown by a transport or client.
   ///
-  /// Delegates to the kernel's total [AppFailure.from], which already knows
-  /// `TimeoutException`, `SocketException` and `http.ClientException` by
-  /// runtime type.
-  static AppFailure fromException(Object error, [StackTrace? stackTrace]) =>
-      AppFailure.from(error, stackTrace);
+  /// A [WebSocketChannelException] maps onto a retryable [NetworkFailure] with
+  /// reason [NetworkFailureReason.reset] — or a [TimeoutFailure] when it wraps
+  /// a `TimeoutException` — because the kernel's [AppFailure.from] only
+  /// recognizes `TimeoutException`, `SocketException` and `http.ClientException`
+  /// by runtime type and would otherwise report a socket failure as
+  /// non-retryable [UnexpectedFailure].
+  ///
+  /// Every other error delegates to the kernel's total [AppFailure.from],
+  /// which already knows `TimeoutException`, `SocketException` and
+  /// `http.ClientException` by runtime type.
+  static AppFailure fromException(Object error, [StackTrace? stackTrace]) {
+    if (error is WebSocketChannelException) {
+      final inner = error.inner;
+      if (inner is TimeoutException) {
+        return AppFailure.timeout(message: error.toString());
+      }
+      return AppFailure.network(
+        message: error.toString(),
+        reason: NetworkFailureReason.reset,
+      );
+    }
+    return AppFailure.from(error, stackTrace);
+  }
 
   /// The `Retry-After` wait, in seconds or as an HTTP date, when the server
   /// sent one.
@@ -275,6 +306,8 @@ abstract final class GraphqlFailureMapper {
         return AppFailure.notFound(message: message, code: code);
       case 'CONFLICT':
         return AppFailure.conflict(message: message, code: code);
+      case 'SYNC_CURSOR_REJECTED':
+        return AppFailure.syncCursorRejected(message: message, code: code);
       case 'RATE_LIMITED':
       case 'TOO_MANY_REQUESTS':
         return AppFailure.rateLimit(message: message, code: code);
