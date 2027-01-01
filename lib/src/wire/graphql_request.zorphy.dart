@@ -473,6 +473,25 @@ class GraphqlRequestMockData {
   }
 }
 
+class GraphqlRequestWireFixtures {
+  GraphqlRequestWireFixtures._();
+
+  static Map<String, Object?> validMap({int seed = 0}) {
+    return GraphqlRequestMockData.single(seed: seed).toWire();
+  }
+
+  static List<Map<String, Object?>> corruptMaps() {
+    final base = validMap();
+    final maps = <Map<String, Object?>>[];
+    maps.add(Map<String, Object?>.of(base)..remove('query'));
+    maps.add(Map<String, Object?>.of(base)..['query'] = 12345);
+    maps.add(Map<String, Object?>.of(base)..['operationName'] = 12345);
+    maps.add(Map<String, Object?>.of(base)..['variables'] = 'not-a-map');
+    maps.add(Map<String, Object?>.of(base)..['extensions'] = 'not-a-map');
+    return maps;
+  }
+}
+
 String _boundaryDescribe(Object? value) {
   if (value == null) {
     return 'null';
@@ -822,52 +841,92 @@ final class _GraphqlRequestDescriptor
     implements ZorphyValueDescriptor<GraphqlRequest> {
   const _GraphqlRequestDescriptor._();
 
+  static final List<ZorphyDescriptorField<GraphqlRequest, Object?>>
+  _descriptorAllFields = [
+    (ZorphyDescriptorField<GraphqlRequest, Object?>(
+      'document',
+      (entity) => entity.document,
+      (entity, value) => entity.copyWith(document: value as String),
+    )),
+    (ZorphyDescriptorField<GraphqlRequest, Object?>(
+      'operationName',
+      (entity) => entity.operationName,
+      (entity, value) => entity.copyWith(operationName: value as String?),
+    )),
+    (ZorphyDescriptorField<GraphqlRequest, Object?>(
+      'variables',
+      (entity) => entity.variables,
+      (entity, value) =>
+          entity.copyWith(variables: value as Map<String, Object?>),
+    )),
+    (ZorphyDescriptorField<GraphqlRequest, Object?>(
+      'extensions',
+      (entity) => entity.extensions,
+      (entity, value) =>
+          entity.copyWith(extensions: value as Map<String, Object?>),
+    )),
+  ];
+
+  static final List<String> _descriptorPointers = [
+    GraphqlRequest.documentPointer,
+    GraphqlRequest.operationNamePointer,
+    GraphqlRequest.variablesPointer,
+    GraphqlRequest.extensionsPointer,
+  ];
+
+  static final List<String> _descriptorWirePointers = [
+    '/query',
+    GraphqlRequest.operationNamePointer,
+    GraphqlRequest.variablesPointer,
+    GraphqlRequest.extensionsPointer,
+  ];
+
   String get typeName {
     return 'GraphqlRequest';
   }
 
-  List<Field<GraphqlRequest, Object?>> get fields {
+  List<ZorphyDescriptorField<GraphqlRequest, Object?>> get fields {
     return [
-      Field<GraphqlRequest, Object?>(
+      ZorphyDescriptorField<GraphqlRequest, Object?>(
         'document',
         (entity) => entity.document,
         (entity, value) => entity.copyWith(document: value as String),
       ),
-      Field<GraphqlRequest, Object?>(
+      ZorphyDescriptorField<GraphqlRequest, Object?>(
         'operationName',
         (entity) => entity.operationName,
         (entity, value) => entity.copyWith(operationName: value as String?),
       ),
-      Field<GraphqlRequest, Object?>(
+      ZorphyDescriptorField<GraphqlRequest, Object?>(
         'kind',
         (entity) => entity.kind,
         (entity, value) => entity.copyWith(kind: value as GraphqlOperationKind),
       ),
-      Field<GraphqlRequest, Object?>(
+      ZorphyDescriptorField<GraphqlRequest, Object?>(
         'variables',
         (entity) => entity.variables,
         (entity, value) =>
             entity.copyWith(variables: value as Map<String, Object?>),
       ),
-      Field<GraphqlRequest, Object?>(
+      ZorphyDescriptorField<GraphqlRequest, Object?>(
         'headers',
         (entity) => entity.headers,
         (entity, value) =>
             entity.copyWith(headers: value as Map<String, String>),
       ),
-      Field<GraphqlRequest, Object?>(
+      ZorphyDescriptorField<GraphqlRequest, Object?>(
         'extensions',
         (entity) => entity.extensions,
         (entity, value) =>
             entity.copyWith(extensions: value as Map<String, Object?>),
       ),
-      Field<GraphqlRequest, Object?>(
+      ZorphyDescriptorField<GraphqlRequest, Object?>(
         'uploads',
         (entity) => entity.uploads,
         (entity, value) =>
             entity.copyWith(uploads: value as List<GraphqlUpload>),
       ),
-      Field<GraphqlRequest, Object?>(
+      ZorphyDescriptorField<GraphqlRequest, Object?>(
         'idempotent',
         (entity) => entity.idempotent,
         (entity, value) => entity.copyWith(idempotent: value as bool),
@@ -886,12 +945,26 @@ final class _GraphqlRequestDescriptor
     return GraphqlRequest.fromWire(raw, mode: mode);
   }
 
-  Field<GraphqlRequest, Object?>? fieldByPath(String jsonPointer) {
-    final name = jsonPointer.startsWith('/')
-        ? jsonPointer.substring(1)
-        : jsonPointer;
-    for (final field in fields) {
-      if (field.name == name) return field;
+  ZorphyDescriptorField<GraphqlRequest, Object?>? fieldByPath(
+    String jsonPointer,
+  ) {
+    return _descriptorByPointer(jsonPointer);
+  }
+
+  static ZorphyDescriptorField<GraphqlRequest, Object?>? _descriptorByPointer(
+    String pointer,
+  ) {
+    final trimmed = pointer.startsWith('/') ? pointer.substring(1) : pointer;
+    final tokens = trimmed
+        .split('/')
+        .map((t) => t.replaceAll('~1', '/').replaceAll('~0', '~'))
+        .toList();
+    final canonical = '/${tokens.join('/')}';
+    for (var i = 0; i < _descriptorAllFields.length; i++) {
+      if (_descriptorPointers[i] == canonical ||
+          _descriptorWirePointers[i] == canonical) {
+        return _descriptorAllFields[i];
+      }
     }
     return null;
   }

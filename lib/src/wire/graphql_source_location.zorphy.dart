@@ -220,6 +220,24 @@ class GraphqlSourceLocationMockData {
   }
 }
 
+class GraphqlSourceLocationWireFixtures {
+  GraphqlSourceLocationWireFixtures._();
+
+  static Map<String, Object?> validMap({int seed = 0}) {
+    return GraphqlSourceLocationMockData.single(seed: seed).toWire();
+  }
+
+  static List<Map<String, Object?>> corruptMaps() {
+    final base = validMap();
+    final maps = <Map<String, Object?>>[];
+    maps.add(Map<String, Object?>.of(base)..remove('line'));
+    maps.add(Map<String, Object?>.of(base)..['line'] = 'not-an-int');
+    maps.add(Map<String, Object?>.of(base)..remove('column'));
+    maps.add(Map<String, Object?>.of(base)..['column'] = 'not-an-int');
+    return maps;
+  }
+}
+
 String _boundaryDescribe(Object? value) {
   if (value == null) {
     return 'null';
@@ -328,18 +346,42 @@ final class _GraphqlSourceLocationDescriptor
     implements ZorphyValueDescriptor<GraphqlSourceLocation> {
   const _GraphqlSourceLocationDescriptor._();
 
+  static final List<ZorphyDescriptorField<GraphqlSourceLocation, Object?>>
+  _descriptorAllFields = [
+    (ZorphyDescriptorField<GraphqlSourceLocation, Object?>(
+      'line',
+      (entity) => entity.line,
+      (entity, value) => entity.copyWith(line: value as int),
+    )),
+    (ZorphyDescriptorField<GraphqlSourceLocation, Object?>(
+      'column',
+      (entity) => entity.column,
+      (entity, value) => entity.copyWith(column: value as int),
+    )),
+  ];
+
+  static final List<String> _descriptorPointers = [
+    GraphqlSourceLocation.linePointer,
+    GraphqlSourceLocation.columnPointer,
+  ];
+
+  static final List<String> _descriptorWirePointers = [
+    GraphqlSourceLocation.linePointer,
+    GraphqlSourceLocation.columnPointer,
+  ];
+
   String get typeName {
     return 'GraphqlSourceLocation';
   }
 
-  List<Field<GraphqlSourceLocation, Object?>> get fields {
+  List<ZorphyDescriptorField<GraphqlSourceLocation, Object?>> get fields {
     return [
-      Field<GraphqlSourceLocation, Object?>(
+      ZorphyDescriptorField<GraphqlSourceLocation, Object?>(
         'line',
         (entity) => entity.line,
         (entity, value) => entity.copyWith(line: value as int),
       ),
-      Field<GraphqlSourceLocation, Object?>(
+      ZorphyDescriptorField<GraphqlSourceLocation, Object?>(
         'column',
         (entity) => entity.column,
         (entity, value) => entity.copyWith(column: value as int),
@@ -358,12 +400,25 @@ final class _GraphqlSourceLocationDescriptor
     return GraphqlSourceLocation.fromWire(raw, mode: mode);
   }
 
-  Field<GraphqlSourceLocation, Object?>? fieldByPath(String jsonPointer) {
-    final name = jsonPointer.startsWith('/')
-        ? jsonPointer.substring(1)
-        : jsonPointer;
-    for (final field in fields) {
-      if (field.name == name) return field;
+  ZorphyDescriptorField<GraphqlSourceLocation, Object?>? fieldByPath(
+    String jsonPointer,
+  ) {
+    return _descriptorByPointer(jsonPointer);
+  }
+
+  static ZorphyDescriptorField<GraphqlSourceLocation, Object?>?
+  _descriptorByPointer(String pointer) {
+    final trimmed = pointer.startsWith('/') ? pointer.substring(1) : pointer;
+    final tokens = trimmed
+        .split('/')
+        .map((t) => t.replaceAll('~1', '/').replaceAll('~0', '~'))
+        .toList();
+    final canonical = '/${tokens.join('/')}';
+    for (var i = 0; i < _descriptorAllFields.length; i++) {
+      if (_descriptorPointers[i] == canonical ||
+          _descriptorWirePointers[i] == canonical) {
+        return _descriptorAllFields[i];
+      }
     }
     return null;
   }

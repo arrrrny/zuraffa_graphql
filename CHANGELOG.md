@@ -1,3 +1,7 @@
+## 8.0.0-dev.76 - 2027-01-02
+
+Release 8.0.0-dev.76 on the zorphy 5.0.0 line (zorphy/zorphy_annotation ^5.0.0, zuraffa_core ^8.0.0-dev.76, zuraffa_ci 1.5.15, mutation_test 2.0.13, mutation_gate 0.20.6); regenerated the wire and example Zorphy parts for zorphy 5.0.0 and refreshed the api.txt golden.
+
 ## 8.0.0-dev.72 - 2026-12-30
 
 Release 8.0.0-dev.72: core/codegen 8.0.0-dev.72, zorphy 3.11.8, zuraffa_ci 1.5.13, mutation_test 2.0.11, mutation_gate 0.20.2

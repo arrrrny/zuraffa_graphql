@@ -391,6 +391,25 @@ class GraphqlErrorMockData {
   }
 }
 
+class GraphqlErrorWireFixtures {
+  GraphqlErrorWireFixtures._();
+
+  static Map<String, Object?> validMap({int seed = 0}) {
+    return GraphqlErrorMockData.single(seed: seed).toWire();
+  }
+
+  static List<Map<String, Object?>> corruptMaps() {
+    final base = validMap();
+    final maps = <Map<String, Object?>>[];
+    maps.add(Map<String, Object?>.of(base)..remove('message'));
+    maps.add(Map<String, Object?>.of(base)..['message'] = 12345);
+    maps.add(Map<String, Object?>.of(base)..['path'] = 'not-a-list');
+    maps.add(Map<String, Object?>.of(base)..['locations'] = 'not-a-list');
+    maps.add(Map<String, Object?>.of(base)..['extensions'] = 'not-a-map');
+    return maps;
+  }
+}
+
 String _boundaryDescribe(Object? value) {
   if (value == null) {
     return 'null';
@@ -611,29 +630,69 @@ final class _GraphqlErrorDescriptor
     implements ZorphyValueDescriptor<GraphqlError> {
   const _GraphqlErrorDescriptor._();
 
+  static final List<ZorphyDescriptorField<GraphqlError, Object?>>
+  _descriptorAllFields = [
+    (ZorphyDescriptorField<GraphqlError, Object?>(
+      'message',
+      (entity) => entity.message,
+      (entity, value) => entity.copyWith(message: value as String),
+    )),
+    (ZorphyDescriptorField<GraphqlError, Object?>(
+      'path',
+      (entity) => entity.path,
+      (entity, value) => entity.copyWith(path: value as List<Object?>),
+    )),
+    (ZorphyDescriptorField<GraphqlError, Object?>(
+      'locations',
+      (entity) => entity.locations,
+      (entity, value) =>
+          entity.copyWith(locations: value as List<GraphqlSourceLocation>),
+    )),
+    (ZorphyDescriptorField<GraphqlError, Object?>(
+      'extensions',
+      (entity) => entity.extensions,
+      (entity, value) =>
+          entity.copyWith(extensions: value as Map<String, Object?>),
+    )),
+  ];
+
+  static final List<String> _descriptorPointers = [
+    GraphqlError.messagePointer,
+    GraphqlError.pathPointer,
+    GraphqlError.locationsPointer,
+    GraphqlError.extensionsPointer,
+  ];
+
+  static final List<String> _descriptorWirePointers = [
+    GraphqlError.messagePointer,
+    GraphqlError.pathPointer,
+    GraphqlError.locationsPointer,
+    GraphqlError.extensionsPointer,
+  ];
+
   String get typeName {
     return 'GraphqlError';
   }
 
-  List<Field<GraphqlError, Object?>> get fields {
+  List<ZorphyDescriptorField<GraphqlError, Object?>> get fields {
     return [
-      Field<GraphqlError, Object?>(
+      ZorphyDescriptorField<GraphqlError, Object?>(
         'message',
         (entity) => entity.message,
         (entity, value) => entity.copyWith(message: value as String),
       ),
-      Field<GraphqlError, Object?>(
+      ZorphyDescriptorField<GraphqlError, Object?>(
         'path',
         (entity) => entity.path,
         (entity, value) => entity.copyWith(path: value as List<Object?>),
       ),
-      Field<GraphqlError, Object?>(
+      ZorphyDescriptorField<GraphqlError, Object?>(
         'locations',
         (entity) => entity.locations,
         (entity, value) =>
             entity.copyWith(locations: value as List<GraphqlSourceLocation>),
       ),
-      Field<GraphqlError, Object?>(
+      ZorphyDescriptorField<GraphqlError, Object?>(
         'extensions',
         (entity) => entity.extensions,
         (entity, value) =>
@@ -653,12 +712,26 @@ final class _GraphqlErrorDescriptor
     return GraphqlError.fromWire(raw, mode: mode);
   }
 
-  Field<GraphqlError, Object?>? fieldByPath(String jsonPointer) {
-    final name = jsonPointer.startsWith('/')
-        ? jsonPointer.substring(1)
-        : jsonPointer;
-    for (final field in fields) {
-      if (field.name == name) return field;
+  ZorphyDescriptorField<GraphqlError, Object?>? fieldByPath(
+    String jsonPointer,
+  ) {
+    return _descriptorByPointer(jsonPointer);
+  }
+
+  static ZorphyDescriptorField<GraphqlError, Object?>? _descriptorByPointer(
+    String pointer,
+  ) {
+    final trimmed = pointer.startsWith('/') ? pointer.substring(1) : pointer;
+    final tokens = trimmed
+        .split('/')
+        .map((t) => t.replaceAll('~1', '/').replaceAll('~0', '~'))
+        .toList();
+    final canonical = '/${tokens.join('/')}';
+    for (var i = 0; i < _descriptorAllFields.length; i++) {
+      if (_descriptorPointers[i] == canonical ||
+          _descriptorWirePointers[i] == canonical) {
+        return _descriptorAllFields[i];
+      }
     }
     return null;
   }

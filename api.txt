@@ -235,6 +235,9 @@ class GraphqlSourceLocationMockData
   GraphqlSourceLocation single({int seed = 0, int depth = 0});
   GraphqlSourceLocation? maybeSingle({int seed = 0, int depth = 0});
   List<GraphqlSourceLocation> list({int count = 10});
+class GraphqlSourceLocationWireFixtures
+  Map<String, Object?> validMap({int seed = 0});
+  List<Map<String, Object?>> corruptMaps();
 final class GraphqlSourceLocationLenses
   GraphqlSourceLocationLenses();
   ZorphyLens<GraphqlSourceLocation, int> get line;
@@ -275,6 +278,9 @@ class GraphqlErrorMockData
   GraphqlError single({int seed = 0, int depth = 0});
   GraphqlError? maybeSingle({int seed = 0, int depth = 0});
   List<GraphqlError> list({int count = 10});
+class GraphqlErrorWireFixtures
+  Map<String, Object?> validMap({int seed = 0});
+  List<Map<String, Object?>> corruptMaps();
 final class GraphqlErrorLenses
   GraphqlErrorLenses();
   ZorphyLens<GraphqlError, String> get message;
@@ -341,6 +347,9 @@ class GraphqlRequestMockData
   GraphqlRequest single({int seed = 0, int depth = 0});
   GraphqlRequest? maybeSingle({int seed = 0, int depth = 0});
   List<GraphqlRequest> list({int count = 10});
+class GraphqlRequestWireFixtures
+  Map<String, Object?> validMap({int seed = 0});
+  List<Map<String, Object?>> corruptMaps();
 final class GraphqlRequestLenses
   GraphqlRequestLenses();
   ZorphyLens<GraphqlRequest, String> get document;
@@ -417,6 +426,9 @@ class GraphqlWireResponseMockData
   GraphqlWireResponse single({int seed = 0, int depth = 0});
   GraphqlWireResponse? maybeSingle({int seed = 0, int depth = 0});
   List<GraphqlWireResponse> list({int count = 10});
+class GraphqlWireResponseWireFixtures
+  Map<String, Object?> validMap({int seed = 0});
+  List<Map<String, Object?>> corruptMaps();
 final class GraphqlWireResponseLenses
   GraphqlWireResponseLenses();
   ZorphyLens<GraphqlWireResponse, Map<String, Object?>?> get data;
@@ -471,6 +483,9 @@ class GraphqlUploadMockData
   GraphqlUpload single({int seed = 0, int depth = 0});
   GraphqlUpload? maybeSingle({int seed = 0, int depth = 0});
   List<GraphqlUpload> list({int count = 10});
+class GraphqlUploadWireFixtures
+  Map<String, Object?> validMap({int seed = 0});
+  List<Map<String, Object?>> corruptMaps();
 final class GraphqlUploadLenses
   GraphqlUploadLenses();
   ZorphyLens<GraphqlUpload, String> get path;

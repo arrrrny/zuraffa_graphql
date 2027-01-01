@@ -266,6 +266,25 @@ class GraphqlUploadMockData {
   }
 }
 
+class GraphqlUploadWireFixtures {
+  GraphqlUploadWireFixtures._();
+
+  static Map<String, Object?> validMap({int seed = 0}) {
+    return GraphqlUploadMockData.single(seed: seed).toWire();
+  }
+
+  static List<Map<String, Object?>> corruptMaps() {
+    final base = validMap();
+    final maps = <Map<String, Object?>>[];
+    maps.add(Map<String, Object?>.of(base)..remove('path'));
+    maps.add(Map<String, Object?>.of(base)..['path'] = 12345);
+    maps.add(Map<String, Object?>.of(base)..remove('bytes'));
+    maps.add(Map<String, Object?>.of(base)..['bytes'] = 'not-a-list');
+    maps.add(Map<String, Object?>.of(base)..['filename'] = 12345);
+    return maps;
+  }
+}
+
 String _boundaryDescribe(Object? value) {
   if (value == null) {
     return 'null';
@@ -413,23 +432,54 @@ final class _GraphqlUploadDescriptor
     implements ZorphyValueDescriptor<GraphqlUpload> {
   const _GraphqlUploadDescriptor._();
 
+  static final List<ZorphyDescriptorField<GraphqlUpload, Object?>>
+  _descriptorAllFields = [
+    (ZorphyDescriptorField<GraphqlUpload, Object?>(
+      'path',
+      (entity) => entity.path,
+      (entity, value) => entity.copyWith(path: value as String),
+    )),
+    (ZorphyDescriptorField<GraphqlUpload, Object?>(
+      'bytes',
+      (entity) => entity.bytes,
+      (entity, value) => entity.copyWith(bytes: value as List<int>),
+    )),
+    (ZorphyDescriptorField<GraphqlUpload, Object?>(
+      'filename',
+      (entity) => entity.filename,
+      (entity, value) => entity.copyWith(filename: value as String),
+    )),
+  ];
+
+  static final List<String> _descriptorPointers = [
+    GraphqlUpload.pathPointer,
+    GraphqlUpload.bytesPointer,
+    GraphqlUpload.filenamePointer,
+  ];
+
+  static final List<String> _descriptorWirePointers = [
+    GraphqlUpload.pathPointer,
+    GraphqlUpload.bytesPointer,
+    GraphqlUpload.filenamePointer,
+  ];
+
   String get typeName {
     return 'GraphqlUpload';
   }
 
-  List<Field<GraphqlUpload, Object?>> get fields {
+  List<ZorphyDescriptorField<GraphqlUpload, Object?>> get fields {
     return [
-      Field<GraphqlUpload, Object?>(
+      ZorphyDescriptorField<GraphqlUpload, Object?>(
         'path',
         (entity) => entity.path,
         (entity, value) => entity.copyWith(path: value as String),
       ),
-      Field<GraphqlUpload, Object?>(
+      ZorphyDescriptorField<GraphqlUpload, Object?>(
         'bytes',
         (entity) => entity.bytes,
         (entity, value) => entity.copyWith(bytes: value as List<int>),
       ),
-      Field<GraphqlUpload, Object?>(
+      ZorphyDescriptorField<GraphqlUpload, Object?>(
         'filename',
         (entity) => entity.filename,
         (entity, value) => entity.copyWith(filename: value as String),
@@ -448,12 +498,26 @@ final class _GraphqlUploadDescriptor
     return GraphqlUpload.fromWire(raw, mode: mode);
   }
 
-  Field<GraphqlUpload, Object?>? fieldByPath(String jsonPointer) {
-    final name = jsonPointer.startsWith('/')
-        ? jsonPointer.substring(1)
-        : jsonPointer;
-    for (final field in fields) {
-      if (field.name == name) return field;
+  ZorphyDescriptorField<GraphqlUpload, Object?>? fieldByPath(
+    String jsonPointer,
+  ) {
+    return _descriptorByPointer(jsonPointer);
+  }
+
+  static ZorphyDescriptorField<GraphqlUpload, Object?>? _descriptorByPointer(
+    String pointer,
+  ) {
+    final trimmed = pointer.startsWith('/') ? pointer.substring(1) : pointer;
+    final tokens = trimmed
+        .split('/')
+        .map((t) => t.replaceAll('~1', '/').replaceAll('~0', '~'))
+        .toList();
+    final canonical = '/${tokens.join('/')}';
+    for (var i = 0; i < _descriptorAllFields.length; i++) {
+      if (_descriptorPointers[i] == canonical ||
+          _descriptorWirePointers[i] == canonical) {
+        return _descriptorAllFields[i];
+      }
     }
     return null;
   }
