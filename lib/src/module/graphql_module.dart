@@ -91,11 +91,7 @@ final class GraphqlModule extends ZfaModule {
     if (closeTransportOnStop && transport != null) {
       try {
         await transport.close();
-      } on Exception {
-        // Teardown is not a decision; the handle is dropped regardless.
-      } on Error {
-        // Teardown is not a decision; the handle is dropped regardless.
-      } on AppFailure {
+      } on Object {
         // Teardown is not a decision; the handle is dropped regardless.
       }
     }
