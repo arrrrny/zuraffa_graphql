@@ -101,7 +101,7 @@ dart analyze --fatal-infos
 ./scripts/coverage_gate.sh     # tests + 100% line coverage gate
 ./scripts/mutation_gate.sh     # 100% mutation gate (shardable)
 ./scripts/security_check.sh   # static security checks
-dart run scripts/api_snapshot.dart --check   # public API snapshot
+dart run api_summary --check   # public API summary (api.txt)
 ```
 
 CI runs the same scripts; see `.github/workflows/ci.yml`.
