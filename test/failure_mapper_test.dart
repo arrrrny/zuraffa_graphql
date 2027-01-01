@@ -477,6 +477,19 @@ void main() {
       );
       expect(failure, isA<NotFoundFailure>());
     });
+
+    test('SYNC_CURSOR_REJECTED maps to a non-retryable cursor rejection', () {
+      final failure = GraphqlFailureMapper.fromGraphqlErrors(<GraphqlError>[
+        const GraphqlError(
+          message: 'stale cursor',
+          extensions: <String, Object?>{'code': 'SYNC_CURSOR_REJECTED'},
+        ),
+      ]);
+      expect(failure, isA<SyncCursorRejectedFailure>());
+      expect(failure.isRetryable, isFalse);
+      expect(failure.code, 'SYNC_CURSOR_REJECTED');
+      expect(failure.message, contains('stale cursor'));
+    });
   });
 
   group('GraphqlFailureMapper.fromException', () {

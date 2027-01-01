@@ -106,6 +106,38 @@ void main() {
       expect(port.calls.single.variables, <String, Object?>{'cursor': 'c1'});
     });
 
+    test(
+      'a partial pull carrying a cursor rejection is an Err, not Ok',
+      () async {
+        final transport = GraphqlSyncTransport<FakeEntity, String>(
+          port: FakeGraphqlPort(
+            response: GraphqlResponseEnvelope<Object?>(
+              data: ZfaSyncPull<FakeEntity, String>(
+                patches: <String, ZorphyPatch<FakeEntity>>{
+                  'e1': FakePatch('partial'),
+                },
+                cursor: 'c2',
+              ),
+              errors: <GraphqlError>[
+                GraphqlError(
+                  message: 'stale cursor',
+                  extensions: <String, Object?>{'code': 'SYNC_CURSOR_REJECTED'},
+                ),
+              ],
+            ),
+          ),
+          context: ZfaContext.root,
+          pullOperation: _pullOperation(),
+          pushOperation: _pushOperation(),
+        );
+
+        final result = await transport.remotePatches(cursor: 'c1');
+
+        expect(result.isOk, isFalse);
+        expect(result.errorOrNull, isA<SyncCursorRejectedFailure>());
+      },
+    );
+
     test('remotePatches without a cursor sends null', () async {
       final port = RecordingGraphqlPort(
         FakeGraphqlPort(
@@ -183,6 +215,33 @@ void main() {
         <String, ZorphyPatch<FakeEntity>>{},
         idempotencyKey: 'batch-1',
       );
+      expect(result.errorOrNull, isA<ConflictFailure>());
+    });
+
+    test('a partial push carrying an error is an Err, not Ok', () async {
+      final transport = GraphqlSyncTransport<FakeEntity, String>(
+        port: FakeGraphqlPort(
+          response: GraphqlResponseEnvelope<Object?>(
+            data: null,
+            errors: <GraphqlError>[
+              GraphqlError(
+                message: 'conflict',
+                extensions: <String, Object?>{'code': 'CONFLICT'},
+              ),
+            ],
+          ),
+        ),
+        context: ZfaContext.root,
+        pullOperation: _pullOperation(),
+        pushOperation: _pushOperation(),
+      );
+
+      final result = await transport.push(
+        <String, ZorphyPatch<FakeEntity>>{'e1': const FakePatch('local')},
+        idempotencyKey: 'batch-1',
+      );
+
+      expect(result.isOk, isFalse);
       expect(result.errorOrNull, isA<ConflictFailure>());
     });
   });
