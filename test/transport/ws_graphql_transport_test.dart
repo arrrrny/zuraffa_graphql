@@ -2644,5 +2644,49 @@ void main() {
         await transport.close();
       },
     );
+
+    test('close with an arbitrary-Object-throwing close completes', () async {
+      final socket = FakeGraphqlSocket()..closeError = 'boom';
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => socket,
+      );
+      final pending = transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      await settle();
+      socket.emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+      await settle();
+      socket.emit(
+        jsonEncode(<String, Object?>{
+          'id': socket.ofType('subscribe').single['id'],
+          'type': 'next',
+          'payload': <String, Object?>{'data': <String, Object?>{}},
+        }),
+      );
+      expect((await pending).isOk, isTrue);
+      await expectLater(transport.close(), completes);
+      expect(transport.isClosed, isTrue);
+    });
+
+    test(
+      'ack timeout with an arbitrary-Object-throwing close does not throw',
+      () async {
+        final socket = FakeGraphqlSocket()..closeError = 'boom';
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) => socket,
+          ackTimeout: const Duration(milliseconds: 20),
+        );
+        final result = await transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(),
+        );
+        expect(result.errorOrNull, isA<TimeoutFailure>());
+        expect(socket.closeCount, greaterThanOrEqualTo(1));
+        await expectLater(transport.close(), completes);
+      },
+    );
   });
 }

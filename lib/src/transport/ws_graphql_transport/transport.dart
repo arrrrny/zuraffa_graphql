@@ -299,11 +299,20 @@ final class WsGraphqlTransport implements GraphqlTransport {
         AppFailure.cancelled(message: 'WsGraphqlTransport closed'),
       );
     }
-    await _socketSubscription?.cancel();
+    final subscription = _socketSubscription;
     _socketSubscription = null;
     final socket = _socket;
     _socket = null;
-    await socket?.close();
+    try {
+      await subscription?.cancel();
+    } on Object {
+      // Teardown is not a decision: a socket already gone is still released.
+    }
+    try {
+      await socket?.close();
+    } on Object {
+      // Teardown is not a decision: a socket already gone is still released.
+    }
   }
 
   Future<Result<void, AppFailure>> _ensureConnected(ZfaContext context) {
@@ -571,11 +580,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
     _acked = false;
     try {
       await socket?.close();
-    } on Exception {
-      // Teardown is not a decision: a socket already gone is still released.
-    } on Error {
-      // Teardown is not a decision: a socket already gone is still released.
-    } on AppFailure {
+    } on Object {
       // Teardown is not a decision: a socket already gone is still released.
     }
   }
