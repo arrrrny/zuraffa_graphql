@@ -576,6 +576,12 @@ final class WsGraphqlTransport implements GraphqlTransport {
       );
     } finally {
       _reconnecting = false;
+      // The episode ended for any reason - exhausted budget, _closed, or no
+      // active subscription - so the NEXT episode starts from a full budget.
+      // Without this reset the counter would stay at maxReconnectAttempts and
+      // a later subscription on the still-open transport could never
+      // reconnect: its first socket loss would fail it immediately.
+      _reconnectAttempts = 0;
     }
   }
 
