@@ -1,0 +1,7 @@
+# one entry per line: <path-or-glob>  <reason>
+# Recorded by the merge task for PR 86 (fix/issue-69): the decodeErrorEntry
+# salvage (behaviour commit f99bab7) is paired by test/wire/graphql_wire_decoding_test.dart,
+# which necessarily lands AFTER f99bab7 (the surgical protocol forbids rebase, and
+# f99bab7 is the PR author's behaviour commit). The paired test is required by the
+# zfa proof check (the CI `proof` job), so the test-after is accepted here.
+lib/src/wire/graphql_wire_decoding.dart  accepted test-after: #69 decodeErrorEntry salvage; paired test test/wire/graphql_wire_decoding_test.dart added by the merge task for the zfa proof gate (behaviour commit f99bab7 predates it; rebase forbidden by the surgical protocol)

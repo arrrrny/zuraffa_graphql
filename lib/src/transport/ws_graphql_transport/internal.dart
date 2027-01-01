@@ -3,17 +3,19 @@ part of '../ws_graphql_transport.dart';
 /// Sends [message] over [transport], reporting whether it reached the socket.
 ///
 /// A `false` answer means the message was NOT written: the transport is
-/// closed, the socket is already gone, or the sink closed underneath the
-/// write. Callers that own a pending completer must settle it themselves.
+/// closed, the socket is already gone, the sink closed underneath the write,
+/// or the message could not be JSON-encoded. Callers that own a pending
+/// completer must settle it themselves.
 bool _sendTo(WsGraphqlTransport transport, Map<String, Object?> message) {
   final socket = transport._socket;
   if (transport._closed || socket == null) return false;
   try {
     socket.send(jsonEncode(message));
     return true;
-  } on StateError {
-    // The sink closed between the state check and the write; the socket
-    // loss handler already owns the pending state.
+  } on Object {
+    // A non-JSON-encodable payload throws an [Error] (not an [Exception]) and
+    // a socket can be gone underneath the state check; either way the message
+    // did not go out. The socket loss handler already owns the pending state.
     return false;
   }
 }
@@ -82,8 +84,13 @@ final class _ActiveSubscription {
   final StreamController<Result<GraphqlWireResponse, AppFailure>> controller;
 }
 
-/// The reconnect loop for [WsGraphqlTransport]: re-subscribes every live
-/// subscription on a fresh socket under a backoff, up to the attempt cap.
+///
+/// The reconnect loop: after a socket loss, re-establish the connection
+/// and re-subscribe every still-active subscription under the attempt
+/// budget. Kept out of the class body to respect the 600-LOC file ceiling;
+/// members stay library-private (same library, so private fields and
+/// methods remain reachable).
+///
 extension _WsGraphqlTransportReconnect on WsGraphqlTransport {
   Future<void> _reconnect() async {
     // Socket loss while a reconnect attempt is in flight must join the running
@@ -104,14 +111,18 @@ extension _WsGraphqlTransportReconnect on WsGraphqlTransport {
         final context = _active.values.first.context;
         final connected = await _ensureConnected(context);
         if (connected.isOk) {
+          var allResent = true;
           for (final active in _active.values) {
-            _sendTo(this, <String, Object?>{
+            if (!_sendTo(this, <String, Object?>{
               'id': active.id,
               'type': 'subscribe',
               'payload': active.request.toWire(),
-            });
+            })) {
+              allResent = false;
+              break;
+            }
           }
-          if (_socket != null) {
+          if (allResent && _socket != null) {
             // Only a completed re-subscribe on a live socket resets the
             // budget. Resetting on the handshake alone lets a socket that
             // dies during the send round loop forever: every round "succeeds"
@@ -119,8 +130,9 @@ extension _WsGraphqlTransportReconnect on WsGraphqlTransport {
             _reconnectAttempts = 0;
             return;
           }
-          // The socket died while the re-subscribe frames were written:
-          // looping again is what keeps the active subscriptions alive.
+          // At least one re-subscribe frame was not written (or the socket
+          // died mid-round): looping again keeps the active subscriptions
+          // alive without refilling the attempt budget.
           continue;
         }
         // The first context can be done (cancelled, expired) while its
@@ -138,6 +150,12 @@ extension _WsGraphqlTransportReconnect on WsGraphqlTransport {
       );
     } finally {
       _reconnecting = false;
+      // The episode ended for any reason - exhausted budget, _closed, or no
+      // active subscription - so the NEXT episode starts from a full budget.
+      // Without this reset the counter would stay at maxReconnectAttempts and
+      // a later subscription on the still-open transport could never
+      // reconnect: its first socket loss would fail it immediately.
+      _reconnectAttempts = 0;
     }
   }
 }

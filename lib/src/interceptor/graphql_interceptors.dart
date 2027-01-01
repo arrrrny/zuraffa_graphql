@@ -1,5 +1,6 @@
 import 'package:zuraffa_core/zuraffa_core.dart';
 
+import '../cancellation.dart';
 import '../wire/graphql_request.dart';
 import '../wire/graphql_response.dart';
 
@@ -146,6 +147,9 @@ final class IdempotentRetryInterceptor extends GraphqlInterceptor {
         'must allow at least one attempt',
       );
     }
+    if (backoff.isNegative) {
+      throw ArgumentError.value(backoff, 'backoff', 'must not be negative');
+    }
   }
 
   /// Total number of attempts, the first included.
@@ -177,9 +181,19 @@ final class IdempotentRetryInterceptor extends GraphqlInterceptor {
         final remaining = deadline == null
             ? wait
             : deadline.difference(context.clock.now);
-        await (clock ?? context.clock).sleep(
-          remaining < wait ? remaining : wait,
-        );
+        final effectiveWait = remaining.isNegative
+            ? Duration.zero
+            : (remaining < wait ? remaining : wait);
+        final cancellation = CancellationScope(context);
+        try {
+          await Future.any<void>([
+            (clock ?? context.clock).sleep(effectiveWait),
+            cancellation.signal,
+          ]);
+        } finally {
+          cancellation.dispose();
+        }
+        context.throwIfCancelled();
       }
       last = await next(input, context);
       if (last case Ok<GraphqlWireResponse, AppFailure>()) return last;
@@ -260,10 +274,20 @@ final class TelemetryInterceptor extends GraphqlInterceptor {
 /// generic types; the semantics (outermost first, typed failures caught at the
 /// boundary) are the kernel's.
 final class GraphqlInterceptorChain {
-  GraphqlInterceptorChain({required this.interceptors})
-    : _pipeline = ZfaPipeline<GraphqlRequest, GraphqlWireResponse>(
-        middlewares: interceptors,
-      );
+  GraphqlInterceptorChain({
+    required List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>
+    interceptors,
+  }) : interceptors =
+           List<
+             ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>
+           >.unmodifiable(
+             List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>.of(
+               interceptors,
+             ),
+           ),
+       _pipeline = ZfaPipeline<GraphqlRequest, GraphqlWireResponse>(
+         middlewares: interceptors,
+       );
 
   /// The layers, outermost first.
   final List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> interceptors;

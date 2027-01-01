@@ -1,5 +1,6 @@
 import 'package:zuraffa_core/zuraffa_core.dart';
 
+import '../failure/graphql_failure_mapper.dart';
 import '../operation/graphql_operation.dart';
 import '../port/graphql_port.dart';
 
@@ -28,10 +29,15 @@ final class GraphqlSyncPushVariables<T extends ZorphyEntityBase<K>, K> {
 /// ships in the kernel, the transport is provided by the layer that may import
 /// an HTTP client.
 ///
-/// A server that no longer holds the cursor answers a
-/// [SyncCursorRejectedFailure] from the operation's decode; the worker then
-/// clears its cursor and does one full pull, which is why this adapter never
-/// retries a delta that cannot resolve.
+/// A server that no longer holds the cursor answers a GraphQL error with
+/// `extensions.code == 'SYNC_CURSOR_REJECTED'`; [GraphqlFailureMapper] maps
+/// that code to a non-retryable [SyncCursorRejectedFailure]. A response that
+/// carries `errors` alongside its data - partial or error-only - is surfaced
+/// as an [Err] here too, so the worker never retires outbox entries on a
+/// partial answer; a partial pull also advances the cursor past the errored
+/// patches, and returning [Err] keeps them due on the next pull. The worker
+/// then clears its cursor and does one full pull, which is why this adapter
+/// never retries a delta that cannot resolve.
 final class GraphqlSyncTransport<T extends ZorphyEntityBase<K>, K>
     implements ZfaSyncTransport<T, K> {
   const GraphqlSyncTransport({
@@ -63,6 +69,15 @@ final class GraphqlSyncTransport<T extends ZorphyEntityBase<K>, K>
       context: context(),
     );
     return result.flatMap((envelope) {
+      if (envelope.hasErrors) {
+        return Err(
+          GraphqlFailureMapper.fromGraphqlErrors(
+            envelope.errors,
+            statusCode: envelope.statusCode,
+            headers: envelope.headers,
+          ),
+        );
+      }
       final data = envelope.data;
       if (data == null) {
         return Err(
@@ -88,6 +103,17 @@ final class GraphqlSyncTransport<T extends ZorphyEntityBase<K>, K>
       ),
       context: context(),
     );
-    return result.map((_) {});
+    return result.flatMap((envelope) {
+      if (envelope.hasErrors) {
+        return Err(
+          GraphqlFailureMapper.fromGraphqlErrors(
+            envelope.errors,
+            statusCode: envelope.statusCode,
+            headers: envelope.headers,
+          ),
+        );
+      }
+      return const Ok<void, AppFailure>(null);
+    });
   }
 }
