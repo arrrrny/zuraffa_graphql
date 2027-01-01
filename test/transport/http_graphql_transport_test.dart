@@ -398,6 +398,14 @@ void main() {
     });
 
     test('a deadline that elapses in flight aborts the request', () async {
+      // Deterministic: the deadline timer runs on the CONTEXT clock, so
+      // advancing the virtual clock fires it with no real time passing. A
+      // real 50ms deadline races the abort propagation and intermittently
+      // surfaces CancelledFailure before the deadline is attributed
+      // (the coverage job under load). The virtual clock makes the
+      // abort->TimeoutFailure attribution deterministic; the virtual-clock
+      // regression test for #58 covers the same seam independently.
+      final clock = ZfaVirtualClock(1);
       final client = _FakeHttpClient((request) async {
         final trigger = (request as http.Abortable).abortTrigger;
         await trigger;
@@ -407,14 +415,20 @@ void main() {
         endpoint: _endpoint,
         client: client,
       );
-      final result = await transport.send(
+      final future = transport.send(
         const GraphqlRequest(document: 'query { x }'),
         context: ZfaContext.root(
-          deadline: DateTime.now().add(const Duration(milliseconds: 50)),
+          clock: clock,
+          deadline: clock.now.add(const Duration(seconds: 1)),
         ),
       );
-      expect(result.errorOrNull, isA<TimeoutFailure>());
-      await transport.close();
+      try {
+        clock.advance(const Duration(seconds: 1));
+        final result = await future.timeout(const Duration(milliseconds: 250));
+        expect(result.errorOrNull, isA<TimeoutFailure>());
+      } finally {
+        await transport.close();
+      }
     });
 
     test(
