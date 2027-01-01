@@ -68,6 +68,9 @@ final class WsGraphqlTransport implements GraphqlTransport {
   StreamSubscription<Object?>? _socketSubscription;
   Completer<void>? _ack;
   Future<Result<void, AppFailure>>? _connecting;
+  // The context that owns the in-flight handshake in [_connecting]; a joiner
+  // must not inherit that context's abort (see [_forJoiner]).
+  ZfaContext? _connectingContext;
   bool _acked = false;
   bool _closed = false;
   int _nextId = 0;
@@ -323,17 +326,54 @@ final class WsGraphqlTransport implements GraphqlTransport {
     }
   }
 
-  Future<Result<void, AppFailure>> _ensureConnected(ZfaContext context) {
+  Future<Result<void, AppFailure>> _ensureConnected(ZfaContext context) async {
     if (_acked && _socket != null) {
-      return Future<Result<void, AppFailure>>.value(
-        const Ok<void, AppFailure>(null),
-      );
+      return const Ok<void, AppFailure>(null);
     }
     final pending = _connecting;
-    if (pending != null) return pending;
+    final owner = _connectingContext;
+    if (pending != null) {
+      final joined = await pending;
+      return _forJoiner(joined, context, owner);
+    }
     final future = _connect(context);
+    _connectingContext = context;
     _connecting = future;
-    return future.whenComplete(() => _connecting = null);
+    try {
+      return await future;
+    } finally {
+      if (identical(_connecting, future)) {
+        _connecting = null;
+        _connectingContext = null;
+      }
+    }
+  }
+
+  /// A joiner never inherits the connect context's abort: when the shared
+  /// handshake failed because the owner context was done and this caller is
+  /// still live, the joiner answers a retryable reset so its own retry policy
+  /// can recover instead of failing an operation it never made.
+  Result<void, AppFailure> _forJoiner(
+    Result<void, AppFailure> joined,
+    ZfaContext context,
+    ZfaContext? owner,
+  ) {
+    if (joined.isOk) return joined;
+    // The joiner cancelled itself: its own abort wins over the shared one.
+    final joinerAbort = context.abortFailure;
+    if (joinerAbort != null) return Err(joinerAbort);
+    // The owner is still live, so this is not an owner abort: report the
+    // failure unchanged (a non-abort connect failure, a socket loss, ...).
+    final ownerAbort = owner?.abortFailure;
+    if (ownerAbort == null) return joined;
+    // The handshake died because the owner was cancelled or timed out: a live
+    // joiner must not inherit that abort, so it gets a retryable reset.
+    return Err(
+      AppFailure.network(
+        message: 'GraphQL WebSocket handshake was aborted by another request',
+        reason: NetworkFailureReason.reset,
+      ),
+    );
   }
 
   Future<Result<void, AppFailure>> _connect(ZfaContext context) async {
