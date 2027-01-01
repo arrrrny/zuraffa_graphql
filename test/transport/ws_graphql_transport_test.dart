@@ -285,6 +285,126 @@ void main() {
       await transport.close();
     });
 
+    test(
+      'a joiner never receives the connect context\'s cancellation',
+      () async {
+        final socket = FakeGraphqlSocket();
+        final ownerToken = CancellationToken();
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) => socket,
+        );
+        final owner = transport.send(
+          const GraphqlRequest(document: 'query { a }'),
+          context: ZfaContext.root(cancellation: ownerToken),
+        );
+        await settle();
+        // A second caller joins the in-flight handshake with a live context.
+        final joiner = transport.send(
+          const GraphqlRequest(document: 'query { b }'),
+          context: ZfaContext.root(),
+        );
+        await settle();
+        ownerToken.cancel('operator');
+        // The owner gets its own abort; the joiner gets a retryable reset, not
+        // the owner's cancellation, so its own retry policy can recover.
+        expect((await owner).errorOrNull, isA<CancelledFailure>());
+        final joinerFailure = (await joiner).errorOrNull!;
+        expect(joinerFailure, isA<NetworkFailure>());
+        expect(
+          (joinerFailure as NetworkFailure).reason,
+          NetworkFailureReason.reset,
+        );
+        expect(joinerFailure.isRetryable, isTrue);
+        expect(socket.closeCount, greaterThanOrEqualTo(1));
+        await transport.close();
+      },
+    );
+
+    test(
+      'the owner still receives its own abort when a joiner joins',
+      () async {
+        final socket = FakeGraphqlSocket();
+        final ownerToken = CancellationToken();
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) => socket,
+        );
+        final owner = transport.send(
+          const GraphqlRequest(document: 'query { a }'),
+          context: ZfaContext.root(cancellation: ownerToken),
+        );
+        await settle();
+        final joiner = transport.send(
+          const GraphqlRequest(document: 'query { b }'),
+          context: ZfaContext.root(),
+        );
+        await settle();
+        ownerToken.cancel('operator');
+        // The owner path is untouched: it keeps its own cancellation even with
+        // a live joiner on the same shared handshake.
+        expect((await owner).errorOrNull, isA<CancelledFailure>());
+        expect((await joiner).errorOrNull, isA<NetworkFailure>());
+        await transport.close();
+      },
+    );
+
+    test(
+      'a joiner whose own context is also cancelled receives its own abort',
+      () async {
+        final socket = FakeGraphqlSocket();
+        final ownerToken = CancellationToken();
+        final joinerToken = CancellationToken();
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) => socket,
+        );
+        final owner = transport.send(
+          const GraphqlRequest(document: 'query { a }'),
+          context: ZfaContext.root(cancellation: ownerToken),
+        );
+        await settle();
+        final joiner = transport.send(
+          const GraphqlRequest(document: 'query { b }'),
+          context: ZfaContext.root(cancellation: joinerToken),
+        );
+        await settle();
+        ownerToken.cancel('owner-cancel');
+        joinerToken.cancel('joiner-cancel');
+        expect((await owner).errorOrNull, isA<CancelledFailure>());
+        final joinerFailure = (await joiner).errorOrNull!;
+        // The joiner's own abort wins over the shared owner abort: the failure
+        // is the joiner's, not the owner's cancellation.
+        expect(joinerFailure, isA<CancelledFailure>());
+        expect(joinerFailure.message, 'joiner-cancel');
+        await transport.close();
+      },
+    );
+
+    test('a failed connect is reported unchanged to every joiner', () async {
+      final ready = Completer<void>();
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => FakeGraphqlSocket(ready: ready.future),
+      );
+      final first = transport.send(
+        const GraphqlRequest(document: 'query { a }'),
+        context: ZfaContext.root(),
+      );
+      await settle();
+      final second = transport.send(
+        const GraphqlRequest(document: 'query { b }'),
+        context: ZfaContext.root(),
+      );
+      await settle();
+      // The in-flight handshake fails with a non-abort error; it must be
+      // reported unchanged to the joiner too (not translated to a reset).
+      ready.completeError(StateError('no route'));
+      expect((await first).errorOrNull, isA<UnexpectedFailure>());
+      expect((await second).errorOrNull, isA<UnexpectedFailure>());
+      await transport.close();
+    });
+
     test('an already-cancelled context fails before connecting', () async {
       var connects = 0;
       final transport = WsGraphqlTransport(
