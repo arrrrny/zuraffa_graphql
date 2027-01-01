@@ -166,6 +166,10 @@ typedef GraphqlWebSocketConnector = GraphqlWebSocket Function(Uri endpoint);
 ==============================================================================
 
 ==============================================================================
+# lib/src/transport/ws_graphql_transport/connect_fence.dart
+==============================================================================
+
+==============================================================================
 # lib/src/transport/ws_graphql_transport/transport.dart
 ==============================================================================
 final class WsGraphqlTransport

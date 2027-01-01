@@ -339,19 +339,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
   Future<Result<void, AppFailure>> _connect(ZfaContext context) async {
     final abort = context.abortFailure;
     if (abort != null) return Err(abort);
-    // The connect phase (the `socket.ready` wait) is fenced by connectTimeout,
-    // the context deadline and cancellation: a black-holed endpoint must not
-    // hold _connecting - and every concurrent caller - for the OS TCP timeout.
     final contextTimeout = Completer<Object?>();
-    final readyCancellation = CancellationScope(context);
-    final readyTimeout = Completer<Object?>();
-    final readyTimer = Timer(connectTimeout, () {
-      if (!readyTimeout.isCompleted) {
-        readyTimeout.complete(
-          AppFailure.timeout(message: 'GraphQL WebSocket connect timed out'),
-        );
-      }
-    });
     Timer? contextTimer;
     try {
       final socket = _connector(endpoint);
@@ -386,20 +374,12 @@ final class WsGraphqlTransport implements GraphqlTransport {
           },
         );
       }
-      final Object? readyOutcome;
-      try {
-        readyOutcome = await Future.any<Object?>([
-          socket.ready.then<Object?>((_) => const _Ready()),
-          // The signal only fires when the token is cancelled, so an abort
-          // failure always exists here.
-          readyCancellation.signal.then<Object?>((_) => context.abortFailure!),
-          readyTimeout.future,
-          contextTimeout.future,
-        ]);
-      } finally {
-        readyTimer.cancel();
-        readyCancellation.dispose();
-      }
+      final readyOutcome = await _fenceReady(
+        socket,
+        context,
+        contextTimeout,
+        connectTimeout,
+      );
       if (readyOutcome is AppFailure) {
         await _disconnect();
         return Err(readyOutcome);
@@ -617,10 +597,4 @@ final class WsGraphqlTransport implements GraphqlTransport {
       // Teardown is not a decision: a socket already gone is still released.
     }
   }
-}
-
-/// The marker a successful WebSocket connect (the `socket.ready` wait) completes
-/// the ready race with.
-final class _Ready {
-  const _Ready();
 }
