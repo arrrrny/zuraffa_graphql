@@ -830,6 +830,49 @@ void main() {
     });
   });
 
+  group('HttpGraphqlTransport body limits', () {
+    test('a large error body is summarized in the failure message', () async {
+      // 2000 bytes of an upstream error page: the failure message must not
+      // carry the whole body (issue #71).
+      final body = 'X' * 2000;
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: _FakeHttpClient((request) async => _rawResponse(body, status: 502)),
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      final failure = result.errorOrNull! as NetworkFailure;
+      expect(failure.message.length, lessThanOrEqualTo(600));
+      expect(failure.message, endsWith('bytes)'));
+      await transport.close();
+    });
+
+    test('the body is parsed once: a 502 keeps valid and malformed errors', () async {
+      // One malformed and one valid entry in the same errors array: both must
+      // survive the non-2xx path, proving the single decoded body feeds the
+      // mapper identically to the old double parse (issue #71).
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: _FakeHttpClient(
+          (request) async => _rawResponse(
+            '{"errors":[{"message":"valid one"},"not-a-map"]}',
+            status: 502,
+          ),
+        ),
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      final failure = result.errorOrNull! as NetworkFailure;
+      expect(failure.message, contains('valid one'));
+      expect(failure.message, contains('Malformed GraphQL error'));
+      await transport.close();
+    });
+  });
+
   group('HttpGraphqlTransport typed-clause coverage (abort variants)', () {
     test('an AppFailure from the client maps when not aborted', () async {
       final transport = HttpGraphqlTransport(
