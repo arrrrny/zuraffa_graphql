@@ -24,6 +24,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
     this.reconnectBackoff = const Duration(milliseconds: 200),
     this.maxReconnectAttempts = 5,
     this.ackTimeout = const Duration(seconds: 10),
+    this.connectTimeout = const Duration(seconds: 10),
   }) : _connector = connector ?? _defaultConnector;
 
   /// The `ws(s)://` GraphQL endpoint.
@@ -51,6 +52,13 @@ final class WsGraphqlTransport implements GraphqlTransport {
 
   /// How long a connection may take to answer `connection_ack`.
   final Duration ackTimeout;
+
+  /// How long the TCP/TLS connect (the socket's `ready` future) may take.
+  ///
+  /// A wall-clock bound like [ackTimeout]: dart:io's static `HttpClient` has no
+  /// `connectionTimeout`, so without this a dropped-SYN host holds every caller
+  /// for the OS TCP timeout.
+  final Duration connectTimeout;
 
   final GraphqlWebSocketConnector _connector;
 
@@ -322,11 +330,19 @@ final class WsGraphqlTransport implements GraphqlTransport {
   Future<Result<void, AppFailure>> _connect(ZfaContext context) async {
     final abort = context.abortFailure;
     if (abort != null) return Err(abort);
-    // The handshake (the provider and ack race below) is bounded by the
-    // context clock through the seam. The bare `socket.ready` wait above the
-    // participant stays deliberately unbounded; a dropped-SYN host is tracked
-    // separately.
+    // The connect phase (the `socket.ready` wait) is fenced by connectTimeout,
+    // the context deadline and cancellation: a black-holed endpoint must not
+    // hold _connecting - and every concurrent caller - for the OS TCP timeout.
     final contextTimeout = Completer<Object?>();
+    final readyCancellation = CancellationScope(context);
+    final readyTimeout = Completer<Object?>();
+    final readyTimer = Timer(connectTimeout, () {
+      if (!readyTimeout.isCompleted) {
+        readyTimeout.complete(
+          AppFailure.timeout(message: 'GraphQL WebSocket connect timed out'),
+        );
+      }
+    });
     Timer? contextTimer;
     try {
       final socket = _connector(endpoint);
@@ -345,7 +361,6 @@ final class WsGraphqlTransport implements GraphqlTransport {
         ),
         cancelOnError: true,
       );
-      await socket.ready;
       final deadline = context.deadline;
       if (deadline != null) {
         final remaining = deadline.difference(context.clock.now);
@@ -361,6 +376,24 @@ final class WsGraphqlTransport implements GraphqlTransport {
             }
           },
         );
+      }
+      final Object? readyOutcome;
+      try {
+        readyOutcome = await Future.any<Object?>([
+          socket.ready.then<Object?>((_) => const _Ready()),
+          // The signal only fires when the token is cancelled, so an abort
+          // failure always exists here.
+          readyCancellation.signal.then<Object?>((_) => context.abortFailure!),
+          readyTimeout.future,
+          contextTimeout.future,
+        ]);
+      } finally {
+        readyTimer.cancel();
+        readyCancellation.dispose();
+      }
+      if (readyOutcome is AppFailure) {
+        await _disconnect();
+        return Err(readyOutcome);
       }
 
       // Resolve the init payload before arming the ack race: a provider that
@@ -640,4 +673,10 @@ final class WsGraphqlTransport implements GraphqlTransport {
       // Teardown is not a decision: a socket already gone is still released.
     }
   }
+}
+
+/// The marker a successful WebSocket connect (the `socket.ready` wait) completes
+/// the ready race with.
+final class _Ready {
+  const _Ready();
 }
