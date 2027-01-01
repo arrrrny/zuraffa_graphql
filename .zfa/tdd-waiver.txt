@@ -5,3 +5,9 @@
 # f99bab7 is the PR author's behaviour commit). The paired test is required by the
 # zfa proof check (the CI `proof` job), so the test-after is accepted here.
 lib/src/wire/graphql_wire_decoding.dart  accepted test-after: #69 decodeErrorEntry salvage; paired test test/wire/graphql_wire_decoding_test.dart added by the merge task for the zfa proof gate (behaviour commit f99bab7 predates it; rebase forbidden by the surgical protocol)
+# PR 92 (feat/issue-91) test-after waivers for the zfa proof gate.
+# The CI-fix protocol forbids rebasing these behaviour commits, so the
+# test-after ordering is accepted here; the zfa proof check (CI `proof` job)
+# requires the paired test, and the waiver records the accepted ordering.
+lib/src/port/graphql_client.dart  accepted test-after: #92 4513255 exempts the unreachable execute-level Exception catch with coverage:ignore (same rationale as the on AppFailure exemption); not reachable by any test, so no test-first evidence exists
+lib/src/transport/http_graphql_transport.dart  accepted test-after: #92 c215512 classifies an elapsed in-flight deadline as TimeoutFailure; behaviour is covered by the existing test 'a deadline that elapses in flight aborts the request' (test/transport/http_graphql_transport_test.dart) which predates this fix
