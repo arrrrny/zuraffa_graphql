@@ -1425,10 +1425,17 @@ void main() {
         );
         await settle();
         expect(transport.activeSubscriptionCount, 1);
+        // Attach the completion wait before expiring: with the deadline on
+        // the context clock the subscription can fail the instant the clock
+        // advances, before the socket is finished, and a late second listener
+        // on the stream would never see the terminal event.
+        final done = subscription.asFuture<void>().timeout(
+          const Duration(seconds: 5),
+        );
         // Expire the context without letting its real deadline timer fire.
         contextClock.advance(const Duration(seconds: 60));
         await sockets[0].finish();
-        await subscription.asFuture<void>().timeout(const Duration(seconds: 5));
+        await done;
         expect(events.single.errorOrNull, isA<TimeoutFailure>());
         await transport.close();
       },
