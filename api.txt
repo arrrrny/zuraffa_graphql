@@ -7,7 +7,7 @@
 ==============================================================================
 abstract final class GraphqlFailureMapper
   AppFailure fromHttpStatus(int statusCode, {Map<String, String> headers = const <String, String>{}, String? message, Uri? requestUri, List<GraphqlError> errors = const <GraphqlError>[]});
-  AppFailure fromGraphqlErrors(List<GraphqlError> errors, {int? statusCode});
+  AppFailure fromGraphqlErrors(List<GraphqlError> errors, {int? statusCode, Map<String, String> headers = const <String, String>{}, Uri? requestUri});
   AppFailure fromException(Object error, [StackTrace? stackTrace]);
   Duration? retryAfter(Map<String, String> headers);
 
