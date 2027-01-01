@@ -242,13 +242,17 @@ void main() {
         backoff: const Duration(seconds: 10),
         clock: clock,
       );
-      await interceptor.intercept(
-        _request,
-        ZfaContext.root(
-          clock: clock,
-          deadline: clock.now.add(const Duration(milliseconds: 50)),
+      await expectLater(
+        interceptor.intercept(
+          _request,
+          ZfaContext.root(
+            clock: clock,
+            deadline: clock.now.add(const Duration(milliseconds: 50)),
+          ),
+          (request, context) async =>
+              const Err(NetworkFailure(message: 'reset')),
         ),
-        (request, context) async => const Err(NetworkFailure(message: 'reset')),
+        throwsA(isA<ZfaContextAbortedException>()),
       );
       expect(clock.elapsed, const Duration(milliseconds: 50));
     });
@@ -302,6 +306,43 @@ void main() {
       );
       await expectLater(result, throwsA(isA<ZfaContextAbortedException>()));
       expect(calls, 1);
+    });
+
+    test('rejects a negative backoff', () {
+      expect(
+        () => IdempotentRetryInterceptor(backoff: const Duration(seconds: -1)),
+        throwsA(
+          isA<ArgumentError>().having((error) => error.name, 'name', 'backoff'),
+        ),
+      );
+    });
+
+    test('a cancellation during the backoff wait aborts promptly', () async {
+      final token = CancellationToken();
+      var calls = 0;
+      final interceptor = IdempotentRetryInterceptor(
+        maxAttempts: 3,
+        backoff: const Duration(milliseconds: 300),
+      );
+      final timer = Timer(
+        const Duration(milliseconds: 10),
+        () => token.cancel('test'),
+      );
+      final stopwatch = Stopwatch()..start();
+      await expectLater(
+        interceptor.intercept(_request, ZfaContext.root(cancellation: token), (
+          request,
+          context,
+        ) async {
+          calls++;
+          return const Err(NetworkFailure(message: 'reset'));
+        }),
+        throwsA(isA<ZfaContextAbortedException>()),
+      );
+      stopwatch.stop();
+      timer.cancel();
+      expect(calls, 1);
+      expect(stopwatch.elapsed, lessThan(const Duration(milliseconds: 250)));
     });
   });
 
@@ -398,6 +439,69 @@ void main() {
       );
       final shaped = await chain.shape(_request, ZfaContext.root());
       expect(shaped.headers, <String, String>{'x-first': '1', 'x-second': '2'});
+    });
+
+    test('a mutated interceptor list does not reach later calls', () async {
+      final list = <ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>>[
+        HeaderInterceptor(
+          headers: (context) => const <String, String>{'x-original': '1'},
+        ),
+      ];
+      final chain = GraphqlInterceptorChain(interceptors: list);
+      list.add(
+        HeaderInterceptor(
+          headers: (context) => const <String, String>{'x-mutated': '1'},
+        ),
+      );
+
+      final shaped = await chain.shape(_request, ZfaContext.root());
+      expect(shaped.headers.containsKey('x-mutated'), isFalse);
+      expect(shaped.headers['x-original'], '1');
+
+      GraphqlRequest? seen;
+      await chain.run(
+        _request,
+        ZfaContext.root(),
+        handler: (request, context) async {
+          seen = request;
+          return const Ok(GraphqlWireResponse());
+        },
+      );
+      expect(seen, isNotNull);
+      expect(seen!.headers.containsKey('x-mutated'), isFalse);
+      expect(seen!.headers['x-original'], '1');
+    });
+
+    test('a cancellation during the backoff wait surfaces as Err(CancelledFailure)', () async {
+      final token = CancellationToken();
+      var calls = 0;
+      final chain = GraphqlInterceptorChain(
+        interceptors: [
+          IdempotentRetryInterceptor(
+            maxAttempts: 3,
+            backoff: const Duration(milliseconds: 300),
+          ),
+        ],
+      );
+      final timer = Timer(
+        const Duration(milliseconds: 10),
+        () => token.cancel('test'),
+      );
+      final stopwatch = Stopwatch()..start();
+      final result = await chain.run(
+        _request,
+        ZfaContext.root(cancellation: token),
+        handler: (request, context) async {
+          calls++;
+          return const Err(NetworkFailure(message: 'reset'));
+        },
+      );
+      stopwatch.stop();
+      timer.cancel();
+      expect(result.isErr, isTrue);
+      expect(result.errorOrNull, isA<CancelledFailure>());
+      expect(calls, 1);
+      expect(stopwatch.elapsed, lessThan(const Duration(milliseconds: 250)));
     });
   });
 }
