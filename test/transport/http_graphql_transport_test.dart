@@ -837,7 +837,9 @@ void main() {
       final body = 'X' * 2000;
       final transport = HttpGraphqlTransport(
         endpoint: _endpoint,
-        client: _FakeHttpClient((request) async => _rawResponse(body, status: 502)),
+        client: _FakeHttpClient(
+          (request) async => _rawResponse(body, status: 502),
+        ),
       );
       final result = await transport.send(
         const GraphqlRequest(document: 'query { x }'),
@@ -861,14 +863,11 @@ void main() {
         200,
         request: http.Request('POST', _endpoint),
       );
-      final feeder = Future<void>.delayed(
-        Duration.zero,
-        () {
-          controller.add(utf8.encode('0123456789'));
-          controller.add(utf8.encode('abcdefghij'));
-          controller.add(utf8.encode('klmnopqrst'));
-        },
-      );
+      final feeder = Future<void>.delayed(Duration.zero, () {
+        controller.add(utf8.encode('0123456789'));
+        controller.add(utf8.encode('abcdefghij'));
+        controller.add(utf8.encode('klmnopqrst'));
+      });
       final transport = HttpGraphqlTransport(
         endpoint: _endpoint,
         client: _FakeHttpClient((request) async => response),
@@ -888,28 +887,31 @@ void main() {
       await controller.close();
     });
 
-    test('the body is parsed once: a 502 keeps valid and malformed errors', () async {
-      // One malformed and one valid entry in the same errors array: both must
-      // survive the non-2xx path, proving the single decoded body feeds the
-      // mapper identically to the old double parse (issue #71).
-      final transport = HttpGraphqlTransport(
-        endpoint: _endpoint,
-        client: _FakeHttpClient(
-          (request) async => _rawResponse(
-            '{"errors":[{"message":"valid one"},"not-a-map"]}',
-            status: 502,
+    test(
+      'the body is parsed once: a 502 keeps valid and malformed errors',
+      () async {
+        // One malformed and one valid entry in the same errors array: both must
+        // survive the non-2xx path, proving the single decoded body feeds the
+        // mapper identically to the old double parse (issue #71).
+        final transport = HttpGraphqlTransport(
+          endpoint: _endpoint,
+          client: _FakeHttpClient(
+            (request) async => _rawResponse(
+              '{"errors":[{"message":"valid one"},"not-a-map"]}',
+              status: 502,
+            ),
           ),
-        ),
-      );
-      final result = await transport.send(
-        const GraphqlRequest(document: 'query { x }'),
-        context: ZfaContext.root(),
-      );
-      final failure = result.errorOrNull! as NetworkFailure;
-      expect(failure.message, contains('valid one'));
-      expect(failure.message, contains('Malformed GraphQL error'));
-      await transport.close();
-    });
+        );
+        final result = await transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(),
+        );
+        final failure = result.errorOrNull! as NetworkFailure;
+        expect(failure.message, contains('valid one'));
+        expect(failure.message, contains('Malformed GraphQL error'));
+        await transport.close();
+      },
+    );
   });
 
   group('HttpGraphqlTransport typed-clause coverage (abort variants)', () {
