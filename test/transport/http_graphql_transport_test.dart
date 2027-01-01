@@ -131,6 +131,11 @@ void main() {
             <String, Object?>{'message': 'ok'},
             <String, Object?>{'message': 'bad', 'locations': 'oops'},
             'not-a-map',
+            <String, Object?>{
+              'message': 'jwt expired',
+              'path': 'user',
+              'extensions': <String, Object?>{'code': 'UNAUTHENTICATED'},
+            },
           ],
         }),
       );
@@ -146,10 +151,17 @@ void main() {
 
       final wire = result.valueOrNull!;
       expect(wire.data, <String, Object?>{'x': 1});
-      expect(wire.errors, hasLength(3));
+      expect(wire.errors, hasLength(4));
       expect(wire.errors.first.message, 'ok');
       expect(wire.errors[1].message, contains('Malformed GraphQL error'));
       expect(wire.errors[2].message, contains('Malformed GraphQL error'));
+      expect(wire.errors[3].message, 'jwt expired');
+      expect(wire.errors[3].code, 'UNAUTHENTICATED');
+      expect(wire.errors[3].path, isEmpty);
+      expect(
+        GraphqlFailureMapper.fromGraphqlErrors([wire.errors[3]]),
+        isA<UnauthenticatedFailure>(),
+      );
       await transport.close();
     });
 
