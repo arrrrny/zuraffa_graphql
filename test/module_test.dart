@@ -111,5 +111,13 @@ void main() {
       await expectLater(module.stop(), completes);
       expect(transport.closeCount, 1);
     });
+
+    test('stop swallows an arbitrary-Object close', () async {
+      final transport = _FakeTransport()..closeError = 'boom';
+      final module = GraphqlModule(transport: transport);
+      await module.start(ZfaContext.root());
+      await expectLater(module.stop(), completes);
+      expect(transport.closeCount, 1);
+    });
   });
 }
