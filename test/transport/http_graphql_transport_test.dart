@@ -377,11 +377,13 @@ void main() {
     });
 
     test(
-      'a deadline abort is a timeout even when the clock has not caught up',
+      'a deadline fires on the context clock without real time passing',
       () async {
-        // The deadline timer runs on real time while `isExpired()` reads the
-        // context clock, so the abort can land before the clock crosses the
-        // deadline. The verdict follows the abort's cause, not that race.
+        // The deadline timer runs on the CONTEXT clock, so advancing the
+        // virtual clock fires it with no real time passing. The guard is
+        // deliberately shorter than the deadline's real duration: the unfixed
+        // code arms a real 1s timer, so a generous guard would still pass
+        // there and hide the defect.
         final clock = ZfaVirtualClock(1);
         final client = _FakeHttpClient((request) async {
           final trigger = (request as http.Abortable).abortTrigger;
@@ -392,15 +394,22 @@ void main() {
           endpoint: _endpoint,
           client: client,
         );
-        final result = await transport.send(
+        final future = transport.send(
           const GraphqlRequest(document: 'query { x }'),
           context: ZfaContext.root(
             clock: clock,
-            deadline: clock.now.add(const Duration(milliseconds: 50)),
+            deadline: clock.now.add(const Duration(seconds: 1)),
           ),
         );
-        expect(result.errorOrNull, isA<TimeoutFailure>());
-        await transport.close();
+        try {
+          clock.advance(const Duration(seconds: 1));
+          final result = await future.timeout(
+            const Duration(milliseconds: 250),
+          );
+          expect(result.errorOrNull, isA<TimeoutFailure>());
+        } finally {
+          await transport.close();
+        }
       },
     );
 

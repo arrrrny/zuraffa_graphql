@@ -119,7 +119,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
     final deadline = context.deadline;
     if (deadline != null) {
       final remaining = deadline.difference(context.clock.now);
-      deadlineTimer = Timer(
+      deadlineTimer = context.clock.createTimer(
         remaining.isNegative ? Duration.zero : remaining,
         () {
           if (!completer.isCompleted) {
@@ -241,7 +241,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
         final deadline = context.deadline;
         if (deadline != null) {
           final remaining = deadline.difference(context.clock.now);
-          deadlineTimer = Timer(
+          deadlineTimer = context.clock.createTimer(
             remaining.isNegative ? Duration.zero : remaining,
             () => fail(AppFailure.timeout(message: 'Deadline exceeded')),
           );
@@ -308,6 +308,12 @@ final class WsGraphqlTransport implements GraphqlTransport {
   Future<Result<void, AppFailure>> _connect(ZfaContext context) async {
     final abort = context.abortFailure;
     if (abort != null) return Err(abort);
+    // The handshake (the provider and ack race below) is bounded by the
+    // context clock through the seam. The bare `socket.ready` wait above the
+    // participant stays deliberately unbounded; a dropped-SYN host is tracked
+    // separately.
+    final contextTimeout = Completer<Object?>();
+    Timer? contextTimer;
     try {
       final socket = _connector(endpoint);
       _socket = socket;
@@ -326,6 +332,22 @@ final class WsGraphqlTransport implements GraphqlTransport {
         cancelOnError: true,
       );
       await socket.ready;
+      final deadline = context.deadline;
+      if (deadline != null) {
+        final remaining = deadline.difference(context.clock.now);
+        contextTimer = context.clock.createTimer(
+          remaining.isNegative ? Duration.zero : remaining,
+          () {
+            if (!contextTimeout.isCompleted) {
+              contextTimeout.complete(
+                AppFailure.timeout(
+                  message: 'GraphQL WebSocket handshake timed out',
+                ),
+              );
+            }
+          },
+        );
+      }
 
       // Resolve the init payload before arming the ack race: a provider that
       // throws must not leave a pending ack behind, and a rotated credential
@@ -360,6 +382,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
               (_) => context.abortFailure!,
             ),
             providerTimeout.future,
+            contextTimeout.future,
           ]);
         } finally {
           providerTimer.cancel();
@@ -405,6 +428,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
           // failure always exists here.
           ackCancellation.signal.then<Object?>((_) => context.abortFailure!),
           timeout.future,
+          contextTimeout.future,
         ]);
       } finally {
         timer.cancel();
@@ -430,6 +454,8 @@ final class WsGraphqlTransport implements GraphqlTransport {
     } on AppFailure catch (error, stackTrace) {
       await _disconnect();
       return Err(GraphqlFailureMapper.fromException(error, stackTrace));
+    } finally {
+      contextTimer?.cancel();
     }
   }
 
