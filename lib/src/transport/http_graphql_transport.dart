@@ -123,13 +123,18 @@ final class HttpGraphqlTransport implements GraphqlTransport {
     Timer? deadlineTimer;
     // The timer runs on the context clock, so it fires exactly when the clock
     // crosses the deadline and completes the abort trigger; the catch below
-    // reads the same clock's abort failure, so the verdict is consistent.
+    // reads the same clock's abort failure, so the verdict is consistent. The
+    // deadlineElapsed flag records that the timer fired even when the catch
+    // observes the clock not yet past the deadline, so an in-flight deadline
+    // elapse is reported as a timeout rather than a cancellation.
+    var deadlineElapsed = false;
     final deadline = context.deadline;
     if (deadline != null) {
       final remaining = deadline.difference(context.clock.now);
       deadlineTimer = context.clock.createTimer(
         remaining.isNegative ? Duration.zero : remaining,
         () {
+          deadlineElapsed = true;
           if (!abortTrigger.isCompleted) abortTrigger.complete();
         },
       );
@@ -233,7 +238,9 @@ final class HttpGraphqlTransport implements GraphqlTransport {
     } on http.RequestAbortedException {
       return Err(
         context.abortFailure ??
-            AppFailure.cancelled(message: 'GraphQL request aborted'),
+            (deadlineElapsed
+                ? AppFailure.timeout(message: 'Deadline exceeded')
+                : AppFailure.cancelled(message: 'GraphQL request aborted')),
       );
     } on Exception catch (error, stackTrace) {
       final aborted = context.abortFailure;
