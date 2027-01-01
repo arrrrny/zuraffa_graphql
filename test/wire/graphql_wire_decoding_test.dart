@@ -1,6 +1,6 @@
 import 'package:test/test.dart';
-import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 import 'package:zuraffa_graphql/src/wire/graphql_wire_decoding.dart';
+import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
 /// Paired unit tests for `decodeErrorEntry` / `normalizeInboundResponse` in
 /// `lib/src/wire/graphql_wire_decoding.dart`.
@@ -93,7 +93,10 @@ void main() {
       final normalized = normalizeInboundResponse(wire);
       expect(normalized['data'], <String, Object?>{'x': 1});
       final errors = (normalized['errors']! as List)
-          .map((e) => GraphqlError.fromWire(e as Map<String, Object?>).getOrThrow())
+          .map(
+            (e) =>
+                GraphqlError.fromWire(e as Map<String, Object?>).getOrThrow(),
+          )
           .toList();
       expect(errors, hasLength(3));
       expect(errors[0].message, 'ok');
