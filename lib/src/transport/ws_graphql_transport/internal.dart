@@ -81,3 +81,74 @@ final class _ActiveSubscription {
   final ZfaContext context;
   final StreamController<Result<GraphqlWireResponse, AppFailure>> controller;
 }
+
+///
+/// The reconnect loop: after a socket loss, re-establish the connection
+/// and re-subscribe every still-active subscription under the attempt
+/// budget. Kept out of the class body to respect the 600-LOC file ceiling;
+/// members stay library-private (same library, so private fields and
+/// methods remain reachable).
+///
+extension _WsGraphqlTransportReconnect on WsGraphqlTransport {
+  Future<void> _reconnect() async {
+    // Socket loss while a reconnect attempt is in flight must join the running
+    // loop, not start a parallel one: two loops race on _reconnectAttempts,
+    // _socket and _connecting and exhaust the attempt budget twice as fast.
+    // A loss arriving while this loop is still finishing its send round is
+    // observed by that loop after the sends (`_socket` is already null), so it
+    // re-enters on its own: joining it here is enough.
+    if (_reconnecting) return;
+    _reconnecting = true;
+    try {
+      while (!_closed &&
+          _active.isNotEmpty &&
+          _reconnectAttempts < maxReconnectAttempts) {
+        _reconnectAttempts++;
+        await clock.sleep(reconnectBackoff * _reconnectAttempts);
+        if (_closed || _active.isEmpty) return;
+        final context = _active.values.first.context;
+        final connected = await _ensureConnected(context);
+        if (connected.isOk) {
+          for (final active in _active.values) {
+            _sendTo(this, <String, Object?>{
+              'id': active.id,
+              'type': 'subscribe',
+              'payload': active.request.toWire(),
+            });
+          }
+          if (_socket != null) {
+            // Only a completed re-subscribe on a live socket resets the
+            // budget. Resetting on the handshake alone lets a socket that
+            // dies during the send round loop forever: every round "succeeds"
+            // and the attempt cap never grows.
+            _reconnectAttempts = 0;
+            return;
+          }
+          // The socket died while the re-subscribe frames were written:
+          // looping again is what keeps the active subscriptions alive.
+          continue;
+        }
+        // The first context can be done (cancelled, expired) while its
+        // siblings are still live: fail ONLY those, and let the next round
+        // reconnect the live ones. A shared reconnect never poisons them.
+        _failAbortedActive(_active);
+      }
+      if (_active.isEmpty) return;
+      _failActive(
+        _active,
+        AppFailure.network(
+          message: 'GraphQL WebSocket reconnect attempts exhausted',
+          reason: NetworkFailureReason.reset,
+        ),
+      );
+    } finally {
+      _reconnecting = false;
+      // The episode ended for any reason - exhausted budget, _closed, or no
+      // active subscription - so the NEXT episode starts from a full budget.
+      // Without this reset the counter would stay at maxReconnectAttempts and
+      // a later subscription on the still-open transport could never
+      // reconnect: its first socket loss would fail it immediately.
+      _reconnectAttempts = 0;
+    }
+  }
+}
