@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:test/test.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:zuraffa_core/zuraffa_core.dart';
 import 'package:zuraffa_graphql/zuraffa_graphql.dart';
 
@@ -477,6 +478,38 @@ void main() {
       );
       expect(failure, isA<NotFoundFailure>());
     });
+
+    test('SYNC_CURSOR_REJECTED maps to a non-retryable cursor rejection', () {
+      final failure = GraphqlFailureMapper.fromGraphqlErrors(<GraphqlError>[
+        const GraphqlError(
+          message: 'stale cursor',
+          extensions: <String, Object?>{'code': 'SYNC_CURSOR_REJECTED'},
+        ),
+      ]);
+      expect(failure, isA<SyncCursorRejectedFailure>());
+      expect(failure.isRetryable, isFalse);
+      expect(failure.code, 'SYNC_CURSOR_REJECTED');
+      expect(failure.message, contains('stale cursor'));
+    });
+
+    test('a rate-limited error preserves Retry-After and scope', () {
+      final failure = GraphqlFailureMapper.fromGraphqlErrors(
+        <GraphqlError>[
+          const GraphqlError(
+            message: 'slow down',
+            extensions: <String, Object?>{'code': 'RATE_LIMITED'},
+          ),
+        ],
+        headers: <String, String>{'Retry-After': '30'},
+        requestUri: Uri.parse('https://api.example.com/graphql'),
+      );
+      expect(failure, isA<RateLimitFailure>());
+      expect(
+        (failure as RateLimitFailure).retryAfter,
+        const Duration(seconds: 30),
+      );
+      expect(failure.scope, 'api.example.com');
+    });
   });
 
   group('GraphqlFailureMapper.fromException', () {
@@ -485,6 +518,26 @@ void main() {
         GraphqlFailureMapper.fromException(TimeoutException('slow')),
         isA<TimeoutFailure>(),
       );
+    });
+
+    test(
+      'normalizes a WebSocketChannelException to a retryable network failure',
+      () {
+        final failure = GraphqlFailureMapper.fromException(
+          WebSocketChannelException('handshake failed'),
+        );
+        expect(failure, isA<NetworkFailure>());
+        expect(failure.isRetryable, isTrue);
+        expect((failure as NetworkFailure).reason, NetworkFailureReason.reset);
+      },
+    );
+
+    test('normalizes a WebSocketChannelException wrapping a TimeoutException '
+        'to a timeout', () {
+      final failure = GraphqlFailureMapper.fromException(
+        WebSocketChannelException.from(TimeoutException('slow')),
+      );
+      expect(failure, isA<TimeoutFailure>());
     });
 
     test('normalizes an unknown error', () {

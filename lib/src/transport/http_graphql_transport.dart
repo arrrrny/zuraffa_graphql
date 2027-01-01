@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:zuraffa_core/zuraffa_core.dart';
@@ -30,6 +31,7 @@ final class HttpGraphqlTransport implements GraphqlTransport {
     this.defaultHeaders = const <String, String>{},
     this.persistedQueries = false,
     String Function(String document)? hashDocument,
+    this.maxResponseBytes = 16777216,
   }) : _client = client ?? http.Client(),
        _ownsClient = client == null,
        _hashDocument = hashDocument ?? GraphqlPersistedQuery.sha256Hex;
@@ -46,6 +48,12 @@ final class HttpGraphqlTransport implements GraphqlTransport {
   /// answers `PersistedQueryNotFound` makes the transport retry once with the
   /// full document (the APQ handshake).
   final bool persistedQueries;
+
+  /// The largest response body the transport reads, in bytes.
+  ///
+  /// A body that crosses the limit aborts the request and answers a protocol
+  /// [NetworkFailure]; the default is 16 MiB, far above any GraphQL answer.
+  final int maxResponseBytes;
 
   final http.Client _client;
   final bool _ownsClient;
@@ -113,17 +121,15 @@ final class HttpGraphqlTransport implements GraphqlTransport {
       }),
     );
     Timer? deadlineTimer;
-    // The timer runs on real time while `isExpired()` reads the context
-    // clock, so the abort can land before the clock crosses the deadline.
-    // Remember the cause so the verdict does not depend on that race.
-    var deadlineElapsed = false;
+    // The timer runs on the context clock, so it fires exactly when the clock
+    // crosses the deadline and completes the abort trigger; the catch below
+    // reads the same clock's abort failure, so the verdict is consistent.
     final deadline = context.deadline;
     if (deadline != null) {
       final remaining = deadline.difference(context.clock.now);
-      deadlineTimer = Timer(
+      deadlineTimer = context.clock.createTimer(
         remaining.isNegative ? Duration.zero : remaining,
         () {
-          deadlineElapsed = true;
           if (!abortTrigger.isCompleted) abortTrigger.complete();
         },
       );
@@ -136,14 +142,31 @@ final class HttpGraphqlTransport implements GraphqlTransport {
         hashOnly: hashOnly,
       );
       final streamed = await _client.send(request_);
-      final body = await streamed.stream.bytesToString();
+      final buffer = BytesBuilder(copy: false);
+      var received = 0;
+      await for (final chunk in streamed.stream) {
+        received += chunk.length;
+        if (received > maxResponseBytes) {
+          if (!abortTrigger.isCompleted) abortTrigger.complete();
+          return Err(
+            AppFailure.network(
+              message: 'GraphQL response exceeded $maxResponseBytes bytes',
+              requestUri: endpoint,
+              reason: NetworkFailureReason.protocol,
+            ),
+          );
+        }
+        buffer.add(chunk);
+      }
+      final body = utf8.decode(buffer.takeBytes());
       final headers = streamed.headers;
       final status = streamed.statusCode;
 
       final aborted = context.abortFailure;
       if (aborted != null) return Err(aborted);
 
-      final errors = _tryParseErrors(body);
+      final decoded = _tryDecode(body);
+      final errors = _errorsOfDecoded(decoded);
       if (status < 200 || status >= 300) {
         // Apollo/Yoga answer a hash miss with HTTP 400; the APQ handshake
         // still owns that answer, so retry with the document before mapping
@@ -155,20 +178,17 @@ final class HttpGraphqlTransport implements GraphqlTransport {
           GraphqlFailureMapper.fromHttpStatus(
             status,
             headers: headers,
-            message: body,
+            message: _summary(body),
             requestUri: endpoint,
             errors: errors,
           ),
         );
       }
 
-      final Object? decoded;
-      try {
-        decoded = jsonDecode(body);
-      } on FormatException catch (error) {
+      if (decoded is _MalformedJson) {
         return Err(
           AppFailure.network(
-            message: 'Malformed GraphQL response: $error',
+            message: 'Malformed GraphQL response',
             statusCode: status,
             requestUri: endpoint,
             reason: NetworkFailureReason.protocol,
@@ -213,9 +233,7 @@ final class HttpGraphqlTransport implements GraphqlTransport {
     } on http.RequestAbortedException {
       return Err(
         context.abortFailure ??
-            (deadlineElapsed
-                ? AppFailure.timeout(message: 'Deadline exceeded')
-                : AppFailure.cancelled(message: 'GraphQL request aborted')),
+            AppFailure.cancelled(message: 'GraphQL request aborted'),
       );
     } on Exception catch (error, stackTrace) {
       final aborted = context.abortFailure;
@@ -312,17 +330,28 @@ final class HttpGraphqlTransport implements GraphqlTransport {
     return false;
   }
 
-  static List<GraphqlError> _tryParseErrors(String body) {
+  static Object? _tryDecode(String body) {
     try {
-      final decoded = jsonDecode(body);
-      if (decoded is! Map) return const <GraphqlError>[];
-      final errors = decoded['errors'];
-      if (errors is! List) return const <GraphqlError>[];
-      return <GraphqlError>[
-        for (final entry in errors) decodeErrorEntry(entry),
-      ];
+      return jsonDecode(body);
     } on FormatException {
-      return const <GraphqlError>[];
+      return const _MalformedJson();
     }
   }
+
+  static List<GraphqlError> _errorsOfDecoded(Object? decoded) {
+    if (decoded is! Map) return const <GraphqlError>[];
+    final errors = decoded['errors'];
+    if (errors is! List) return const <GraphqlError>[];
+    return <GraphqlError>[for (final entry in errors) decodeErrorEntry(entry)];
+  }
+
+  static String _summary(String body) => body.length <= 512
+      ? body
+      : '${body.substring(0, 512)}… (${body.length} bytes)';
+}
+
+/// A marker for a body that is not JSON: it decoded to nothing usable, so the
+/// transport answers a protocol failure without carrying the raw text.
+final class _MalformedJson {
+  const _MalformedJson();
 }

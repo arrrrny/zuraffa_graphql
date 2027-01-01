@@ -163,6 +163,15 @@ final class GraphqlClient implements GraphqlPort {
             ),
           );
         case BoundaryErr<TData>(:final violations, :final targetType):
+          if (wire.errors.isNotEmpty) {
+            return Err(
+              GraphqlFailureMapper.fromGraphqlErrors(
+                wire.errors,
+                statusCode: wire.statusCode,
+                headers: wire.headers,
+              ),
+            );
+          }
           return Err(
             AppFailure.boundaryViolation(
               message:
@@ -178,6 +187,7 @@ final class GraphqlClient implements GraphqlPort {
         GraphqlFailureMapper.fromGraphqlErrors(
           wire.errors,
           statusCode: wire.statusCode,
+          headers: wire.headers,
         ),
       );
     }
@@ -197,6 +207,7 @@ final class GraphqlClient implements GraphqlPort {
       return GraphqlFailureMapper.fromGraphqlErrors(
         wire.errors,
         statusCode: wire.statusCode,
+        headers: wire.headers,
       );
     }
     final status = wire.statusCode;

@@ -119,7 +119,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
     final deadline = context.deadline;
     if (deadline != null) {
       final remaining = deadline.difference(context.clock.now);
-      deadlineTimer = Timer(
+      deadlineTimer = context.clock.createTimer(
         remaining.isNegative ? Duration.zero : remaining,
         () {
           if (!completer.isCompleted) {
@@ -221,17 +221,31 @@ final class WsGraphqlTransport implements GraphqlTransport {
           return;
         }
         id = '${_nextId++}';
+        final sent = _sendTo(this, <String, Object?>{
+          'id': id,
+          'type': 'subscribe',
+          'payload': request.toWire(),
+        });
+        if (!sent) {
+          // The socket was lost between the connection check and this write,
+          // and nothing would ever be delivered. Do not register an active
+          // entry for a subscription that was never sent; fail the stream
+          // instead of leaving it open with a stale entry.
+          fail(
+            AppFailure.network(
+              message:
+                  'GraphQL WebSocket lost before the subscription was sent',
+              reason: NetworkFailureReason.reset,
+            ),
+          );
+          return;
+        }
         _active[id!] = _ActiveSubscription(
           id: id!,
           request: request,
           context: context,
           controller: controller,
         );
-        _sendTo(this, <String, Object?>{
-          'id': id,
-          'type': 'subscribe',
-          'payload': request.toWire(),
-        });
         // A live subscription observes its context for its whole life: a
         // cancel or an elapsed deadline after the handshake still ends it.
         // The scope is released with the subscription (see [release]).
@@ -241,7 +255,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
         final deadline = context.deadline;
         if (deadline != null) {
           final remaining = deadline.difference(context.clock.now);
-          deadlineTimer = Timer(
+          deadlineTimer = context.clock.createTimer(
             remaining.isNegative ? Duration.zero : remaining,
             () => fail(AppFailure.timeout(message: 'Deadline exceeded')),
           );
@@ -308,6 +322,12 @@ final class WsGraphqlTransport implements GraphqlTransport {
   Future<Result<void, AppFailure>> _connect(ZfaContext context) async {
     final abort = context.abortFailure;
     if (abort != null) return Err(abort);
+    // The handshake (the provider and ack race below) is bounded by the
+    // context clock through the seam. The bare `socket.ready` wait above the
+    // participant stays deliberately unbounded; a dropped-SYN host is tracked
+    // separately.
+    final contextTimeout = Completer<Object?>();
+    Timer? contextTimer;
     try {
       final socket = _connector(endpoint);
       _socket = socket;
@@ -326,6 +346,22 @@ final class WsGraphqlTransport implements GraphqlTransport {
         cancelOnError: true,
       );
       await socket.ready;
+      final deadline = context.deadline;
+      if (deadline != null) {
+        final remaining = deadline.difference(context.clock.now);
+        contextTimer = context.clock.createTimer(
+          remaining.isNegative ? Duration.zero : remaining,
+          () {
+            if (!contextTimeout.isCompleted) {
+              contextTimeout.complete(
+                AppFailure.timeout(
+                  message: 'GraphQL WebSocket handshake timed out',
+                ),
+              );
+            }
+          },
+        );
+      }
 
       // Resolve the init payload before arming the ack race: a provider that
       // throws must not leave a pending ack behind, and a rotated credential
@@ -360,6 +396,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
               (_) => context.abortFailure!,
             ),
             providerTimeout.future,
+            contextTimeout.future,
           ]);
         } finally {
           providerTimer.cancel();
@@ -405,6 +442,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
           // failure always exists here.
           ackCancellation.signal.then<Object?>((_) => context.abortFailure!),
           timeout.future,
+          contextTimeout.future,
         ]);
       } finally {
         timer.cancel();
@@ -430,6 +468,8 @@ final class WsGraphqlTransport implements GraphqlTransport {
     } on AppFailure catch (error, stackTrace) {
       await _disconnect();
       return Err(GraphqlFailureMapper.fromException(error, stackTrace));
+    } finally {
+      contextTimer?.cancel();
     }
   }
 
@@ -521,62 +561,6 @@ final class WsGraphqlTransport implements GraphqlTransport {
     }
     if (_closed || _active.isEmpty) return;
     unawaited(_reconnect());
-  }
-
-  Future<void> _reconnect() async {
-    // Socket loss while a reconnect attempt is in flight must join the running
-    // loop, not start a parallel one: two loops race on _reconnectAttempts,
-    // _socket and _connecting and exhaust the attempt budget twice as fast.
-    // A loss arriving while this loop is still finishing its send round is
-    // observed by that loop after the sends (`_socket` is already null), so it
-    // re-enters on its own: joining it here is enough.
-    if (_reconnecting) return;
-    _reconnecting = true;
-    try {
-      while (!_closed &&
-          _active.isNotEmpty &&
-          _reconnectAttempts < maxReconnectAttempts) {
-        _reconnectAttempts++;
-        await clock.sleep(reconnectBackoff * _reconnectAttempts);
-        if (_closed || _active.isEmpty) return;
-        final context = _active.values.first.context;
-        final connected = await _ensureConnected(context);
-        if (connected.isOk) {
-          for (final active in _active.values) {
-            _sendTo(this, <String, Object?>{
-              'id': active.id,
-              'type': 'subscribe',
-              'payload': active.request.toWire(),
-            });
-          }
-          if (_socket != null) {
-            // Only a completed re-subscribe on a live socket resets the
-            // budget. Resetting on the handshake alone lets a socket that
-            // dies during the send round loop forever: every round "succeeds"
-            // and the attempt cap never grows.
-            _reconnectAttempts = 0;
-            return;
-          }
-          // The socket died while the re-subscribe frames were written:
-          // looping again is what keeps the active subscriptions alive.
-          continue;
-        }
-        // The first context can be done (cancelled, expired) while its
-        // siblings are still live: fail ONLY those, and let the next round
-        // reconnect the live ones. A shared reconnect never poisons them.
-        _failAbortedActive(_active);
-      }
-      if (_active.isEmpty) return;
-      _failActive(
-        _active,
-        AppFailure.network(
-          message: 'GraphQL WebSocket reconnect attempts exhausted',
-          reason: NetworkFailureReason.reset,
-        ),
-      );
-    } finally {
-      _reconnecting = false;
-    }
   }
 
   Future<void> _disconnect() async {

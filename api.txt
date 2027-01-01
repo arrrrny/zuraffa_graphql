@@ -7,7 +7,7 @@
 ==============================================================================
 abstract final class GraphqlFailureMapper
   AppFailure fromHttpStatus(int statusCode, {Map<String, String> headers = const <String, String>{}, String? message, Uri? requestUri, List<GraphqlError> errors = const <GraphqlError>[]});
-  AppFailure fromGraphqlErrors(List<GraphqlError> errors, {int? statusCode});
+  AppFailure fromGraphqlErrors(List<GraphqlError> errors, {int? statusCode, Map<String, String> headers = const <String, String>{}, Uri? requestUri});
   AppFailure fromException(Object error, [StackTrace? stackTrace]);
   Duration? retryAfter(Map<String, String> headers);
 
@@ -45,7 +45,7 @@ final class TelemetryInterceptor
   GraphqlTelemetrySink? sink;
   Future<Result<GraphqlWireResponse, AppFailure>> intercept(GraphqlRequest input, ZfaContext context, ZfaNext<GraphqlRequest, GraphqlWireResponse> next);
 final class GraphqlInterceptorChain
-  GraphqlInterceptorChain({required this.interceptors});
+  GraphqlInterceptorChain({required List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> interceptors});
   List<ZfaMiddleware<GraphqlRequest, GraphqlWireResponse>> interceptors;
   Future<Result<GraphqlWireResponse, AppFailure>> run(GraphqlRequest request, ZfaContext context, {required ZfaHandler<GraphqlRequest, GraphqlWireResponse> handler});
   Future<GraphqlRequest> shape(GraphqlRequest request, ZfaContext context);
@@ -121,10 +121,11 @@ abstract interface class GraphqlTransport
 # lib/src/transport/http_graphql_transport.dart
 ==============================================================================
 final class HttpGraphqlTransport
-  HttpGraphqlTransport({required this.endpoint, http.Client? client, this.defaultHeaders = const <String, String>{}, this.persistedQueries = false, String Function(String document)? hashDocument});
+  HttpGraphqlTransport({required this.endpoint, http.Client? client, this.defaultHeaders = const <String, String>{}, this.persistedQueries = false, String Function(String document)? hashDocument, this.maxResponseBytes = 16777216});
   Uri endpoint;
   Map<String, String> defaultHeaders;
   bool persistedQueries;
+  int maxResponseBytes;
   bool get isClosed;
   Future<Result<GraphqlWireResponse, AppFailure>> send(GraphqlRequest request, {required ZfaContext context});
   Stream<Result<GraphqlWireResponse, AppFailure>> subscribe(GraphqlRequest request, {required ZfaContext context});

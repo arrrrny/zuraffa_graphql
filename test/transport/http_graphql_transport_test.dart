@@ -131,6 +131,11 @@ void main() {
             <String, Object?>{'message': 'ok'},
             <String, Object?>{'message': 'bad', 'locations': 'oops'},
             'not-a-map',
+            <String, Object?>{
+              'message': 'jwt expired',
+              'path': 'user',
+              'extensions': <String, Object?>{'code': 'UNAUTHENTICATED'},
+            },
           ],
         }),
       );
@@ -146,10 +151,46 @@ void main() {
 
       final wire = result.valueOrNull!;
       expect(wire.data, <String, Object?>{'x': 1});
-      expect(wire.errors, hasLength(3));
+      expect(wire.errors, hasLength(4));
       expect(wire.errors.first.message, 'ok');
       expect(wire.errors[1].message, contains('Malformed GraphQL error'));
       expect(wire.errors[2].message, contains('Malformed GraphQL error'));
+      expect(wire.errors[3].message, 'jwt expired');
+      expect(wire.errors[3].code, 'UNAUTHENTICATED');
+      expect(wire.errors[3].path, isEmpty);
+      expect(
+        GraphqlFailureMapper.fromGraphqlErrors([wire.errors[3]]),
+        isA<UnauthenticatedFailure>(),
+      );
+      await transport.close();
+    });
+
+    test('keeps extensions.code when the message is mistyped', () async {
+      final client = _FakeHttpClient(
+        (request) async => _jsonResponse(<String, Object?>{
+          'data': <String, Object?>{'x': 1},
+          'errors': <Object?>[
+            <String, Object?>{
+              'message': 42,
+              'extensions': <String, Object?>{'code': 'X'},
+            },
+          ],
+        }),
+      );
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+      );
+
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+
+      final wire = result.valueOrNull!;
+      expect(wire.errors, hasLength(1));
+      expect(wire.errors[0].message, contains('Malformed GraphQL error'));
+      expect(wire.errors[0].code, 'X');
       await transport.close();
     });
 
@@ -377,11 +418,13 @@ void main() {
     });
 
     test(
-      'a deadline abort is a timeout even when the clock has not caught up',
+      'a deadline fires on the context clock without real time passing',
       () async {
-        // The deadline timer runs on real time while `isExpired()` reads the
-        // context clock, so the abort can land before the clock crosses the
-        // deadline. The verdict follows the abort's cause, not that race.
+        // The deadline timer runs on the CONTEXT clock, so advancing the
+        // virtual clock fires it with no real time passing. The guard is
+        // deliberately shorter than the deadline's real duration: the unfixed
+        // code arms a real 1s timer, so a generous guard would still pass
+        // there and hide the defect.
         final clock = ZfaVirtualClock(1);
         final client = _FakeHttpClient((request) async {
           final trigger = (request as http.Abortable).abortTrigger;
@@ -392,15 +435,22 @@ void main() {
           endpoint: _endpoint,
           client: client,
         );
-        final result = await transport.send(
+        final future = transport.send(
           const GraphqlRequest(document: 'query { x }'),
           context: ZfaContext.root(
             clock: clock,
-            deadline: clock.now.add(const Duration(milliseconds: 50)),
+            deadline: clock.now.add(const Duration(seconds: 1)),
           ),
         );
-        expect(result.errorOrNull, isA<TimeoutFailure>());
-        await transport.close();
+        try {
+          clock.advance(const Duration(seconds: 1));
+          final result = await future.timeout(
+            const Duration(milliseconds: 250),
+          );
+          expect(result.errorOrNull, isA<TimeoutFailure>());
+        } finally {
+          await transport.close();
+        }
       },
     );
 
@@ -828,6 +878,90 @@ void main() {
       expect(events.single.errorOrNull, isA<UnexpectedFailure>());
       await transport.close();
     });
+  });
+
+  group('HttpGraphqlTransport body limits', () {
+    test('a large error body is summarized in the failure message', () async {
+      // 2000 bytes of an upstream error page: the failure message must not
+      // carry the whole body (issue #71).
+      final body = 'X' * 2000;
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: _FakeHttpClient(
+          (request) async => _rawResponse(body, status: 502),
+        ),
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      final failure = result.errorOrNull! as NetworkFailure;
+      expect(failure.message.length, lessThanOrEqualTo(600));
+      expect(failure.message, endsWith('bytes)'));
+      await transport.close();
+    });
+
+    test('a body over maxResponseBytes is a protocol failure', () async {
+      // Three 10-byte chunks: 30 bytes total, past a 16-byte cap. The read
+      // must abort at the cap and cancel the stream subscription (issue #71).
+      var cancelled = false;
+      final controller = StreamController<List<int>>(
+        onCancel: () async => cancelled = true,
+      );
+      final response = http.StreamedResponse(
+        controller.stream,
+        200,
+        request: http.Request('POST', _endpoint),
+      );
+      final feeder = Future<void>.delayed(Duration.zero, () {
+        controller.add(utf8.encode('0123456789'));
+        controller.add(utf8.encode('abcdefghij'));
+        controller.add(utf8.encode('klmnopqrst'));
+      });
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: _FakeHttpClient((request) async => response),
+        maxResponseBytes: 16,
+      );
+      final result = await transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(),
+      );
+      await feeder;
+      await pumpEventQueue();
+      final failure = result.errorOrNull! as NetworkFailure;
+      expect(failure.reason, NetworkFailureReason.protocol);
+      expect(failure.message, contains('exceeded 16 bytes'));
+      expect(cancelled, isTrue);
+      await transport.close();
+      await controller.close();
+    });
+
+    test(
+      'the body is parsed once: a 502 keeps valid and malformed errors',
+      () async {
+        // One malformed and one valid entry in the same errors array: both must
+        // survive the non-2xx path, proving the single decoded body feeds the
+        // mapper identically to the old double parse (issue #71).
+        final transport = HttpGraphqlTransport(
+          endpoint: _endpoint,
+          client: _FakeHttpClient(
+            (request) async => _rawResponse(
+              '{"errors":[{"message":"valid one"},"not-a-map"]}',
+              status: 502,
+            ),
+          ),
+        );
+        final result = await transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: ZfaContext.root(),
+        );
+        final failure = result.errorOrNull! as NetworkFailure;
+        expect(failure.message, contains('valid one'));
+        expect(failure.message, contains('Malformed GraphQL error'));
+        await transport.close();
+      },
+    );
   });
 
   group('HttpGraphqlTransport typed-clause coverage (abort variants)', () {

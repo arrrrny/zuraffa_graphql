@@ -111,6 +111,78 @@ void main() {
       expect(failure.message, contains('String'));
     });
 
+    test(
+      'a boundary decode violation with wire errors maps the wire error first',
+      () async {
+        final transport = FakeTransport(
+          sendHandler: (request) async => const Ok(
+            GraphqlWireResponse(
+              data: <String, Object?>{'name': 7},
+              errors: <GraphqlError>[
+                GraphqlError(
+                  message: 'token expired',
+                  extensions: <String, Object?>{'code': 'UNAUTHENTICATED'},
+                ),
+              ],
+              statusCode: 401,
+            ),
+          ),
+        );
+        final client = GraphqlClient(transport: transport);
+        final result = await client.execute(
+          _operation(
+            decode: (data) => const BoundaryErr<String>(
+              targetType: 'String',
+              violations: <FieldViolation>[
+                FieldViolation(
+                  path: '/name',
+                  expected: 'String',
+                  actual: 'int',
+                ),
+              ],
+            ),
+          ),
+          context: ZfaContext.root(),
+        );
+        final failure = result.errorOrNull!;
+        expect(failure, isA<UnauthenticatedFailure>());
+        expect(failure, isNot(isA<BoundaryViolationFailure>()));
+        expect(failure.message, contains('token expired'));
+      },
+    );
+
+    test(
+      'a rate-limited partial response keeps the Retry-After header',
+      () async {
+        final transport = FakeTransport(
+          sendHandler: (request) async => const Ok(
+            GraphqlWireResponse(
+              data: <String, Object?>{},
+              errors: <GraphqlError>[
+                GraphqlError(
+                  message: 'slow down',
+                  extensions: <String, Object?>{'code': 'RATE_LIMITED'},
+                ),
+              ],
+              headers: <String, String>{'retry-after': '30'},
+              statusCode: 200,
+            ),
+          ),
+        );
+        final client = GraphqlClient(transport: transport);
+        final result = await client.execute(
+          _operation(),
+          context: ZfaContext.root(),
+        );
+        final failure = result.errorOrNull!;
+        expect(failure, isA<RateLimitFailure>());
+        expect(
+          (failure as RateLimitFailure).retryAfter,
+          const Duration(seconds: 30),
+        );
+      },
+    );
+
     test('errors without data are mapped', () async {
       final transport = FakeTransport(
         sendHandler: (request) async => const Ok(
