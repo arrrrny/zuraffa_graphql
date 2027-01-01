@@ -460,7 +460,7 @@ void main() {
     });
 
     test(
-      'an internal server error still falls back to a retryable failure',
+      'an internal server error stays retryable through the code mapping',
       () {
         final failure = GraphqlFailureMapper.fromGraphqlErrors(<GraphqlError>[
           const GraphqlError(
