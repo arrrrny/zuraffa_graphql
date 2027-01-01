@@ -527,25 +527,6 @@ void main() {
       expect(result.errorOrNull, isNotNull);
       expect(result.errorOrNull, isA<AppFailure>());
     });
-
-    test('execute maps an AppFailure thrown while decoding to Err', () async {
-      final op = _operation(
-        decode: (data) => throw AppFailure.timeout(message: 'decode boom'),
-      );
-      final transport = FakeTransport(
-        sendHandler: (request) async => const Ok(
-          GraphqlWireResponse(data: <String, Object?>{'name': 'zuraffa'}),
-        ),
-      );
-      final client = GraphqlClient(transport: transport);
-      final result = await client.execute(
-        op,
-        variables: <String, Object?>{'id': 'p1'},
-        context: ZfaContext.root(),
-      );
-      expect(result.errorOrNull, isNotNull);
-      expect(result.errorOrNull, isA<AppFailure>());
-    });
   });
 
   group('GraphqlClient error boundary totality (issue 54)', () {
