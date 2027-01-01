@@ -62,7 +62,14 @@ final class GraphqlClient implements GraphqlPort {
         handler: (input, ctx) => transport.send(input, context: ctx),
       );
     } on Exception catch (error, stackTrace) {
+      // Unreachable in practice: `ZfaPipeline.run` converts every Exception
+      // thrown by a middleware or the transport into an Err before execute
+      // observes it (zuraffa_core runtime/pipeline/zfa_middleware.dart
+      // :112-114), the same reason the `on AppFailure` block below is
+      // exempt; kept as defense in depth for a future bypassing chain.
+      // coverage:ignore-start
       return Err(GraphqlFailureMapper.fromException(error, stackTrace));
+      // coverage:ignore-end
     } on Error catch (error, stackTrace) {
       return Err(GraphqlFailureMapper.fromException(error, stackTrace));
       // coverage:ignore-start
