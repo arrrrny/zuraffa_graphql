@@ -231,6 +231,13 @@ final class HttpGraphqlTransport implements GraphqlTransport {
         );
       }
     } on http.RequestAbortedException {
+      final deadline = context.deadline;
+      // A deadline that elapsed is a timeout even when abortFailure lags (CI
+      // flake: an expired real-clock deadline returned null here and fell
+      // through to CancelledFailure).
+      if (deadline != null && !context.clock.now.isBefore(deadline)) {
+        return Err(AppFailure.timeout(message: 'Deadline exceeded'));
+      }
       return Err(
         context.abortFailure ??
             AppFailure.cancelled(message: 'GraphQL request aborted'),
