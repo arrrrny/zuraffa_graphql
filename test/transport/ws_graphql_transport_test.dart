@@ -60,6 +60,20 @@ final class FakeGraphqlSocket implements GraphqlWebSocket {
       sentJson.where((message) => message['type'] == type).toList();
 }
 
+/// A [FakeGraphqlSocket] that records every send ATTEMPT (including the ones
+/// [throwOnSend] rejects) so a test can count reconnect resend rounds — a
+/// rejected write never reaches [FakeGraphqlSocket.sent].
+final class RecordingSocket extends FakeGraphqlSocket {
+  final List<String> attemptedTypes = <String>[];
+
+  @override
+  void send(Object? message) {
+    final decoded = jsonDecode(message! as String) as Map;
+    attemptedTypes.add(decoded['type']! as String);
+    super.send(message);
+  }
+}
+
 Future<void> settle() async {
   for (var i = 0; i < 6; i++) {
     await Future<void>.delayed(Duration.zero);
@@ -689,6 +703,45 @@ void main() {
         await transport.close();
       },
     );
+
+    test(
+      'a non-json-encodable send fails the call instead of throwing',
+      () async {
+        final socket = FakeGraphqlSocket();
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) => socket,
+        );
+        addTearDown(transport.close);
+        final warm = transport.send(
+          const GraphqlRequest(document: 'query { warm }'),
+          context: ZfaContext.root(),
+        );
+        await settle();
+        socket.emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+        await settle();
+        socket.emit(
+          jsonEncode(<String, Object?>{
+            'id': socket.ofType('subscribe').single['id'],
+            'type': 'next',
+            'payload': <String, Object?>{'data': <String, Object?>{}},
+          }),
+        );
+        expect((await warm).isOk, isTrue);
+
+        // A DateTime variable is not JSON-encodable. The old _sendTo let the
+        // JsonUnsupportedObjectError escape, so this future never produced Err.
+        final stalled = transport.send(
+          GraphqlRequest(
+            document: 'query { lost }',
+            variables: <String, Object?>{'at': DateTime.now()},
+          ),
+          context: ZfaContext.root(),
+        );
+        expect((await stalled).errorOrNull, isA<NetworkFailure>());
+        await transport.close();
+      },
+    );
   });
 
   group('WsGraphqlTransport subscriptions', () {
@@ -1112,6 +1165,89 @@ void main() {
       expect(events.single.errorOrNull, isA<UnexpectedFailure>());
       await transport.close();
     });
+
+    test('a subscribe with a non-json-encodable variable fails closed instead of hanging', () async {
+      final socket = FakeGraphqlSocket();
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => socket,
+      );
+      addTearDown(transport.close);
+      final events = <Result<GraphqlWireResponse, AppFailure>>[];
+      // ignore: cancel_subscriptions
+      var closed = false;
+      final subscription = transport
+          .subscribe(
+            GraphqlRequest(
+              document: 'subscription { tick }',
+              kind: GraphqlOperationKind.subscription,
+              variables: <String, Object?>{'at': DateTime.now()},
+            ),
+            context: ZfaContext.root(),
+          )
+          .listen(events.add, onDone: () => closed = true);
+      addTearDown(subscription.cancel);
+      await settle();
+      // Ack the handshake; the subscribe frame itself is not encodable, so
+      // the old _sendTo escaped the error and left the stream open.
+      socket.emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+      await settle();
+      await settle();
+
+      expect(events, hasLength(1));
+      expect(events.single.errorOrNull, isA<NetworkFailure>());
+      expect(closed, isTrue);
+      expect(transport.activeSubscriptionCount, 0);
+    });
+
+    test('a subscribe whose write fails on a warm socket fails closed without a hang', () async {
+      final socket = FakeGraphqlSocket();
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => socket,
+      );
+      addTearDown(transport.close);
+      final warm = transport.send(
+        const GraphqlRequest(document: 'query { warm }'),
+        context: ZfaContext.root(),
+      );
+      await settle();
+      socket.emit(jsonEncode(<String, Object?>{'type': 'connection_ack'}));
+      await settle();
+      socket.emit(
+        jsonEncode(<String, Object?>{
+          'id': socket.ofType('subscribe').single['id'],
+          'type': 'next',
+          'payload': <String, Object?>{'data': <String, Object?>{}},
+        }),
+      );
+      expect((await warm).isOk, isTrue);
+      expect(transport.activeSubscriptionCount, 0);
+
+      // The socket is warm and acked; this subscribe's frame write now
+      // fails. The old code registered the entry and ignored the false,
+      // leaving the stream open with a live active count.
+      socket.throwOnSend = true;
+      final events = <Result<GraphqlWireResponse, AppFailure>>[];
+      // ignore: cancel_subscriptions
+      var closed = false;
+      final subscription = transport
+          .subscribe(
+            const GraphqlRequest(
+              document: 'subscription { tick }',
+              kind: GraphqlOperationKind.subscription,
+            ),
+            context: ZfaContext.root(),
+          )
+          .listen(events.add, onDone: () => closed = true);
+      addTearDown(subscription.cancel);
+      await settle();
+
+      expect(events, hasLength(1));
+      expect(events.single.errorOrNull, isA<NetworkFailure>());
+      expect(closed, isTrue);
+      expect(transport.activeSubscriptionCount, 0);
+    });
   });
 
   group('WsGraphqlTransport reconnect', () {
@@ -1274,6 +1410,73 @@ void main() {
         expect(transport.activeSubscriptionCount, 0);
         await subscription.cancel();
         await transport.close();
+      },
+    );
+
+    test(
+      'a failed re-subscribe on reconnect does not reset the budget',
+      () async {
+        final sockets = <RecordingSocket>[];
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) {
+            final socket = RecordingSocket();
+            sockets.add(socket);
+            return socket;
+          },
+          clock: ZfaVirtualClock(1),
+          reconnectBackoff: const Duration(milliseconds: 1),
+          maxReconnectAttempts: 2,
+          ackTimeout: const Duration(milliseconds: 10),
+        );
+        addTearDown(transport.close);
+        final events = <Result<GraphqlWireResponse, AppFailure>>[];
+        // ignore: cancel_subscriptions
+        final subscription = transport
+            .subscribe(
+              const GraphqlRequest(
+                document: 'subscription { tick }',
+                kind: GraphqlOperationKind.subscription,
+              ),
+              context: ZfaContext.root(),
+            )
+            .listen(events.add);
+        await settle();
+        sockets[0].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await settle();
+        expect(sockets[0].ofType('subscribe'), hasLength(1));
+
+        // Socket 0 drops; the reconnect socket acks, but every re-subscribe
+        // write fails (throwOnSend). The loop must NOT reset the attempt
+        // budget on the failed round: it keeps retrying until the real budget
+        // exhausts and fails the subscription, instead of returning as if the
+        // re-subscribe had succeeded.
+        await sockets[0].finish();
+        await settle();
+        expect(sockets, hasLength(2));
+        sockets[1].throwOnSend = true;
+        sockets[1].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        // Bounded so the unfixed tree (which returns after one failed resend
+        // and never settles) fails fast instead of hanging the suite.
+        await subscription.asFuture<void>().timeout(const Duration(seconds: 5));
+        // Both reconnect rounds re-attempted the resend on the (live but
+        // unwritable) socket: a reset budget would have returned after the
+        // first and left the subscription open. Count send attempts, not
+        // frames — a rejected write never reaches FakeGraphqlSocket.sent.
+        final resendAttempts = sockets
+            .skip(1)
+            .fold<int>(
+              0,
+              (n, s) =>
+                  n + s.attemptedTypes.where((t) => t == 'subscribe').length,
+            );
+        expect(resendAttempts, 2);
+        expect(events.single.errorOrNull, isA<NetworkFailure>());
+        expect(transport.activeSubscriptionCount, 0);
       },
     );
 
