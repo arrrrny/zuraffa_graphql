@@ -111,14 +111,18 @@ extension _WsGraphqlTransportReconnect on WsGraphqlTransport {
         final context = _active.values.first.context;
         final connected = await _ensureConnected(context);
         if (connected.isOk) {
+          var allResent = true;
           for (final active in _active.values) {
-            _sendTo(this, <String, Object?>{
+            if (!_sendTo(this, <String, Object?>{
               'id': active.id,
               'type': 'subscribe',
               'payload': active.request.toWire(),
-            });
+            })) {
+              allResent = false;
+              break;
+            }
           }
-          if (_socket != null) {
+          if (allResent && _socket != null) {
             // Only a completed re-subscribe on a live socket resets the
             // budget. Resetting on the handshake alone lets a socket that
             // dies during the send round loop forever: every round "succeeds"
@@ -126,8 +130,9 @@ extension _WsGraphqlTransportReconnect on WsGraphqlTransport {
             _reconnectAttempts = 0;
             return;
           }
-          // The socket died while the re-subscribe frames were written:
-          // looping again is what keeps the active subscriptions alive.
+          // At least one re-subscribe frame was not written (or the socket
+          // died mid-round): looping again keeps the active subscriptions
+          // alive without refilling the attempt budget.
           continue;
         }
         // The first context can be done (cancelled, expired) while its
