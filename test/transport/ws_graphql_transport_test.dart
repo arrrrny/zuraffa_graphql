@@ -2689,4 +2689,116 @@ void main() {
       },
     );
   });
+
+  group('WsGraphqlTransport connect fencing', () {
+    test(
+      'a hung connect fails on connectTimeout and the transport recovers',
+      () async {
+        final ready = Completer<void>();
+        final sockets = <FakeGraphqlSocket>[];
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (uri) {
+            final socket = FakeGraphqlSocket(
+              ready: sockets.isEmpty ? ready.future : null,
+            );
+            sockets.add(socket);
+            return socket;
+          },
+          connectTimeout: const Duration(milliseconds: 50),
+          ackTimeout: const Duration(seconds: 10),
+        );
+        addTearDown(transport.close);
+        final started = DateTime.now();
+        final first = await transport
+            .send(
+              const GraphqlRequest(document: 'query { first }'),
+              context: ZfaContext.root(),
+            )
+            .timeout(const Duration(seconds: 5));
+        expect(
+          DateTime.now().difference(started),
+          lessThan(const Duration(seconds: 1)),
+        );
+        expect(first.errorOrNull, isA<TimeoutFailure>());
+        expect(transport.isClosed, isFalse);
+        expect(sockets[0].closeCount, greaterThanOrEqualTo(1));
+        // The abandoned socket's late-ready is inert once the fence fired.
+        ready.complete();
+        // Recovery: a fresh socket connects and serves the operation.
+        final second = transport.send(
+          const GraphqlRequest(document: 'query { second }'),
+          context: ZfaContext.root(),
+        );
+        await settle();
+        sockets[1].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await settle();
+        sockets[1].emit(
+          jsonEncode(<String, Object?>{
+            'id': sockets[1].ofType('subscribe').single['id'],
+            'type': 'next',
+            'payload': <String, Object?>{
+              'data': <String, Object?>{'ok': 1},
+            },
+          }),
+        );
+        expect((await second).isOk, isTrue);
+        expect(sockets[1].closeCount, 0);
+      },
+    );
+
+    test('a hung connect resolves to CancelledFailure when the context is cancelled', () async {
+      final ready = Completer<void>();
+      final socket = FakeGraphqlSocket(ready: ready.future);
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => socket,
+        ackTimeout: const Duration(seconds: 10),
+      );
+      addTearDown(transport.close);
+      final token = CancellationToken();
+      final future = transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(cancellation: token),
+      );
+      await settle();
+      token.cancel('operator');
+      final result = await future.timeout(const Duration(seconds: 5));
+      expect(result.errorOrNull, isA<CancelledFailure>());
+      expect(socket.closeCount, greaterThanOrEqualTo(1));
+      ready.complete();
+    });
+
+    test(
+      'a hung connect fails on the context deadline under a virtual clock',
+      () async {
+        final ready = Completer<void>();
+        final socket = FakeGraphqlSocket(ready: ready.future);
+        final clock = ZfaVirtualClock(1);
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) => socket,
+          clock: clock,
+          ackTimeout: const Duration(seconds: 10),
+        );
+        addTearDown(transport.close);
+        final context = ZfaContext.root(
+          clock: clock,
+          deadline: clock.now.add(const Duration(seconds: 30)),
+        );
+        final future = transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: context,
+        );
+        await settle();
+        clock.advance(const Duration(seconds: 60));
+        final result = await future.timeout(const Duration(seconds: 5));
+        expect(result.errorOrNull, isA<TimeoutFailure>());
+        expect(socket.closeCount, greaterThanOrEqualTo(1));
+        ready.complete();
+      },
+    );
+  });
 }

@@ -24,6 +24,7 @@ final class WsGraphqlTransport implements GraphqlTransport {
     this.reconnectBackoff = const Duration(milliseconds: 200),
     this.maxReconnectAttempts = 5,
     this.ackTimeout = const Duration(seconds: 10),
+    this.connectTimeout = const Duration(seconds: 10),
   }) : _connector = connector ?? _defaultConnector;
 
   /// The `ws(s)://` GraphQL endpoint.
@@ -51,6 +52,13 @@ final class WsGraphqlTransport implements GraphqlTransport {
 
   /// How long a connection may take to answer `connection_ack`.
   final Duration ackTimeout;
+
+  /// How long the TCP/TLS connect (the socket's `ready` future) may take.
+  ///
+  /// A wall-clock bound like [ackTimeout]: dart:io's static `HttpClient` has no
+  /// `connectionTimeout`, so without this a dropped-SYN host holds every caller
+  /// for the OS TCP timeout.
+  final Duration connectTimeout;
 
   final GraphqlWebSocketConnector _connector;
 
@@ -331,10 +339,6 @@ final class WsGraphqlTransport implements GraphqlTransport {
   Future<Result<void, AppFailure>> _connect(ZfaContext context) async {
     final abort = context.abortFailure;
     if (abort != null) return Err(abort);
-    // The handshake (the provider and ack race below) is bounded by the
-    // context clock through the seam. The bare `socket.ready` wait above the
-    // participant stays deliberately unbounded; a dropped-SYN host is tracked
-    // separately.
     final contextTimeout = Completer<Object?>();
     Timer? contextTimer;
     try {
@@ -354,7 +358,6 @@ final class WsGraphqlTransport implements GraphqlTransport {
         ),
         cancelOnError: true,
       );
-      await socket.ready;
       final deadline = context.deadline;
       if (deadline != null) {
         final remaining = deadline.difference(context.clock.now);
@@ -370,6 +373,16 @@ final class WsGraphqlTransport implements GraphqlTransport {
             }
           },
         );
+      }
+      final readyOutcome = await _fenceReady(
+        socket,
+        context,
+        contextTimeout,
+        connectTimeout,
+      );
+      if (readyOutcome is AppFailure) {
+        await _disconnect();
+        return Err(readyOutcome);
       }
 
       // Resolve the init payload before arming the ack race: a provider that

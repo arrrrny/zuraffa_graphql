@@ -166,10 +166,14 @@ typedef GraphqlWebSocketConnector = GraphqlWebSocket Function(Uri endpoint);
 ==============================================================================
 
 ==============================================================================
+# lib/src/transport/ws_graphql_transport/connect_fence.dart
+==============================================================================
+
+==============================================================================
 # lib/src/transport/ws_graphql_transport/transport.dart
 ==============================================================================
 final class WsGraphqlTransport
-  WsGraphqlTransport({required this.endpoint, GraphqlWebSocketConnector? connector, this.connectionParams = const <String, Object?>{}, this.connectionParamsProvider, this.clock = const ZfaSystemClock(), this.reconnectBackoff = const Duration(milliseconds: 200), this.maxReconnectAttempts = 5, this.ackTimeout = const Duration(seconds: 10)});
+  WsGraphqlTransport({required this.endpoint, GraphqlWebSocketConnector? connector, this.connectionParams = const <String, Object?>{}, this.connectionParamsProvider, this.clock = const ZfaSystemClock(), this.reconnectBackoff = const Duration(milliseconds: 200), this.maxReconnectAttempts = 5, this.ackTimeout = const Duration(seconds: 10), this.connectTimeout = const Duration(seconds: 10)});
   Uri endpoint;
   Map<String, Object?> connectionParams;
   Future<Map<String, Object?>> Function()? connectionParamsProvider;
@@ -177,6 +181,7 @@ final class WsGraphqlTransport
   Duration reconnectBackoff;
   int maxReconnectAttempts;
   Duration ackTimeout;
+  Duration connectTimeout;
   bool get isClosed;
   int get activeSubscriptionCount;
   Future<Result<GraphqlWireResponse, AppFailure>> send(GraphqlRequest request, {required ZfaContext context});

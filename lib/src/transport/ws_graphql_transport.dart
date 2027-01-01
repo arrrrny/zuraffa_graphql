@@ -15,4 +15,5 @@ import 'graphql_transport.dart';
 part 'ws_graphql_transport/socket.dart';
 part 'ws_graphql_transport/wire.dart';
 part 'ws_graphql_transport/internal.dart';
+part 'ws_graphql_transport/connect_fence.dart';
 part 'ws_graphql_transport/transport.dart';
