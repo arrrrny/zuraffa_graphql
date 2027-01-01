@@ -189,6 +189,29 @@ void main() {
       expect(calls, 1);
     });
 
+    test('does not replay an unknown-code protocol failure', () async {
+      var calls = 0;
+      final interceptor = IdempotentRetryInterceptor(maxAttempts: 3);
+      final result = await interceptor.intercept(_request, ZfaContext.root(), (
+        request,
+        context,
+      ) async {
+        calls++;
+        return Err(
+          GraphqlFailureMapper.fromGraphqlErrors(<GraphqlError>[
+            const GraphqlError(
+              message: 'weird',
+              extensions: <String, Object?>{'code': 'WEIRD'},
+            ),
+          ], statusCode: 200),
+        );
+      });
+      expect(calls, 1);
+      final failure = result.errorOrNull!;
+      expect(failure, isA<NetworkFailure>());
+      expect((failure as NetworkFailure).isRetryable, isFalse);
+    });
+
     test('honors the retryOn narrowing', () async {
       var calls = 0;
       final interceptor = IdempotentRetryInterceptor(

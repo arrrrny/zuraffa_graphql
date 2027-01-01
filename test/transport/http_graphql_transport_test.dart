@@ -49,6 +49,46 @@ http.StreamedResponse _rawResponse(String body, {int status = 200}) {
   );
 }
 
+/// A clock whose `now` never moves past a fixed instant, but whose deadline
+/// timer can be fired on demand.
+///
+/// This reproduces the race window the coverage job hit: the deadline timer
+/// fires (completing the abort trigger) while the clock still reads as not
+/// expired, so `context.abortFailure` is `null` and the transport must still
+/// report a timeout — not a cancellation — from the `deadlineElapsed` flag.
+/// `ZfaVirtualClock` cannot express this: firing its deadline timer always
+/// advances `now` to the deadline, which `isExpired` counts as expired.
+final class _FakeDeadlineClock implements ZfaClock {
+  _FakeDeadlineClock(this._now);
+
+  final DateTime _now;
+  void Function()? _deadlineCallback;
+
+  @override
+  DateTime get now => _now;
+
+  @override
+  int get nowMillis => _now.millisecondsSinceEpoch;
+
+  @override
+  Future<void> sleep(Duration by) => Future<void>.delayed(by);
+
+  @override
+  Timer createTimer(Duration by, void Function() callback) {
+    _deadlineCallback = callback; // armed; fired manually via fireDeadline()
+    return Timer(
+      Duration.zero,
+      () {},
+    ); // inert placeholder, never calls callback
+  }
+
+  /// Fires the armed deadline timer without advancing `now` past the deadline.
+  void fireDeadline() {
+    _deadlineCallback?.call();
+    _deadlineCallback = null;
+  }
+}
+
 void main() {
   group('HttpGraphqlTransport.send', () {
     test('posts the GraphQL payload and returns the wire response', () async {
@@ -453,6 +493,38 @@ void main() {
         }
       },
     );
+
+    test('an in-flight deadline elapse times out even when the catch reads the clock as not expired', () async {
+      // Regression for the coverage-job flake: the deadline timer fires and
+      // completes the abort trigger, but the catch can read the clock before
+      // it shows the deadline passed, leaving abortFailure null. Without the
+      // deadlineElapsed flag that window surfaces as a cancellation.
+      final now = DateTime.now();
+      final clock = _FakeDeadlineClock(now);
+      final client = _FakeHttpClient((request) async {
+        final trigger = (request as http.Abortable).abortTrigger;
+        await trigger;
+        throw http.RequestAbortedException(request.url);
+      });
+      final transport = HttpGraphqlTransport(
+        endpoint: _endpoint,
+        client: client,
+      );
+      final future = transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(
+          clock: clock,
+          deadline: now.add(const Duration(seconds: 1)),
+        ),
+      );
+      // The deadline timer is armed synchronously inside send; fire it
+      // without advancing `now` past the deadline, so the catch sees
+      // abortFailure null and must still report a timeout.
+      clock.fireDeadline();
+      final result = await future.timeout(const Duration(milliseconds: 250));
+      expect(result.errorOrNull, isA<TimeoutFailure>());
+      await transport.close();
+    });
 
     test(
       'a context that goes dead while the body streams drops the answer',

@@ -99,6 +99,10 @@ abstract final class GraphqlFailureMapper {
   /// variant; an unrecognized or absent code is a protocol-level
   /// [NetworkFailure] carrying the code as the vendor code. The message joins
   /// every error so no server message is lost.
+  ///
+  /// An unrecognized or absent code is a deterministic server answer: it is
+  /// reported as a protocol [NetworkFailure] that is **not** retryable, the
+  /// same verdict [fromHttpStatus] gives the same code on a 4xx.
   static AppFailure fromGraphqlErrors(
     List<GraphqlError> errors, {
     int? statusCode,
@@ -122,12 +126,12 @@ abstract final class GraphqlFailureMapper {
       }
       return mapped;
     }
-    return AppFailure.network(
+    return (AppFailure.network(
       message: message,
       statusCode: statusCode,
       reason: NetworkFailureReason.protocol,
       vendorCode: _firstCode(errors),
-    );
+    ) as NetworkFailure).copyWith(isRetryable: false);
   }
 
   /// Normalizes a raw exception thrown by a transport or client.

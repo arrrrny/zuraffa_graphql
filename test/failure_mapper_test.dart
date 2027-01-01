@@ -443,7 +443,34 @@ void main() {
       expect(failure.vendorCode, 'WEIRD');
       expect(failure.statusCode, 200);
       expect(failure.message, 'weird');
+      // An unrecognized code on a 2xx is a deterministic server answer, the
+      // same verdict the identical code gets on a 400: not retryable.
+      expect(failure.isRetryable, isFalse);
     });
+
+    test('a code-less error is a non-retryable protocol failure', () {
+      final failure = GraphqlFailureMapper.fromGraphqlErrors(
+        const <GraphqlError>[GraphqlError(message: 'plain')],
+        statusCode: 200,
+      ) as NetworkFailure;
+      expect(failure.reason, NetworkFailureReason.protocol);
+      expect(failure.vendorCode, isNull);
+      expect(failure.statusCode, 200);
+      expect(failure.isRetryable, isFalse);
+    });
+
+    test(
+      'an internal server error stays retryable through the code mapping',
+      () {
+        final failure = GraphqlFailureMapper.fromGraphqlErrors(<GraphqlError>[
+          const GraphqlError(
+            message: 'boom',
+            extensions: <String, Object?>{'code': 'INTERNAL_SERVER_ERROR'},
+          ),
+        ], statusCode: 200) as NetworkFailure;
+        expect(failure.isRetryable, isTrue);
+      },
+    );
 
     test('an empty list still names the failure', () {
       final failure = GraphqlFailureMapper.fromGraphqlErrors(
