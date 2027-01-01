@@ -2517,4 +2517,58 @@ void main() {
       },
     );
   });
+
+  group('WsGraphqlTransport connect fencing', () {
+    test('a hung connect resolves to CancelledFailure when the context is cancelled', () async {
+      final ready = Completer<void>();
+      final socket = FakeGraphqlSocket(ready: ready.future);
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) => socket,
+        ackTimeout: const Duration(seconds: 10),
+      );
+      addTearDown(transport.close);
+      final token = CancellationToken();
+      final future = transport.send(
+        const GraphqlRequest(document: 'query { x }'),
+        context: ZfaContext.root(cancellation: token),
+      );
+      await settle();
+      token.cancel('operator');
+      final result = await future.timeout(const Duration(seconds: 5));
+      expect(result.errorOrNull, isA<CancelledFailure>());
+      expect(socket.closeCount, greaterThanOrEqualTo(1));
+      ready.complete();
+    });
+
+    test(
+      'a hung connect fails on the context deadline under a virtual clock',
+      () async {
+        final ready = Completer<void>();
+        final socket = FakeGraphqlSocket(ready: ready.future);
+        final clock = ZfaVirtualClock(1);
+        final transport = WsGraphqlTransport(
+          endpoint: _endpoint,
+          connector: (_) => socket,
+          clock: clock,
+          ackTimeout: const Duration(seconds: 10),
+        );
+        addTearDown(transport.close);
+        final context = ZfaContext.root(
+          clock: clock,
+          deadline: clock.now.add(const Duration(seconds: 30)),
+        );
+        final future = transport.send(
+          const GraphqlRequest(document: 'query { x }'),
+          context: context,
+        );
+        await settle();
+        clock.advance(const Duration(seconds: 60));
+        final result = await future.timeout(const Duration(seconds: 5));
+        expect(result.errorOrNull, isA<TimeoutFailure>());
+        expect(socket.closeCount, greaterThanOrEqualTo(1));
+        ready.complete();
+      },
+    );
+  });
 }
