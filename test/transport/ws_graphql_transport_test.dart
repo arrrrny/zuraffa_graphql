@@ -2127,6 +2127,58 @@ void main() {
       expect(events.single.errorOrNull, isA<UnexpectedFailure>());
     });
 
+    test('the reconnect sweep fails a subscription whose budget is exhausted mid-flight', () async {
+      final sockets = <FakeGraphqlSocket>[];
+      final ledger = ZfaCostLedger(
+        limits: const CostBudget(maxTokens: 1, maxUsd: 0, maxRequests: 0),
+      );
+      final transport = WsGraphqlTransport(
+        endpoint: _endpoint,
+        connector: (_) {
+          final socket = FakeGraphqlSocket();
+          sockets.add(socket);
+          return socket;
+        },
+        clock: ZfaVirtualClock(1),
+        reconnectBackoff: const Duration(milliseconds: 1),
+        maxReconnectAttempts: 1,
+      );
+      final events = <Result<GraphqlWireResponse, AppFailure>>[];
+      // ignore: cancel_subscriptions
+      final subscription = transport
+          .subscribe(
+            const GraphqlRequest(
+              document: 'subscription { tick }',
+              kind: GraphqlOperationKind.subscription,
+            ),
+            context: ZfaContext.root(costLedger: ledger),
+          )
+          .listen(events.add);
+      try {
+        await settle();
+        sockets[0].emit(
+          jsonEncode(<String, Object?>{'type': 'connection_ack'}),
+        );
+        await settle();
+        expect(transport.activeSubscriptionCount, 1);
+        // Exhaust the budget after the subscription is live. There is no
+        // deadline timer and no cancel signal for this abort, so the
+        // subscription stays active and only the reconnect sweep (or the
+        // _connect abort check on the re-connect) can fail it.
+        ledger.recordCost(tokens: 1);
+        await sockets[0].finish();
+        await subscription.asFuture<void>().timeout(const Duration(seconds: 5));
+        expect(events.single.errorOrNull, isA<AppFailure>());
+        expect(
+          events.single.errorOrNull!.message,
+          contains('CostBudget exhausted'),
+        );
+      } finally {
+        await subscription.cancel();
+        await transport.close();
+      }
+    });
+
     test('a cancelled context fails the reconnected subscription', () async {
       final sockets = <FakeGraphqlSocket>[];
       final token = CancellationToken();
