@@ -86,6 +86,9 @@ package:zuraffa_graphql/zuraffa_graphql.dart:
     list (static method: List<GraphqlError> Function({int count = 10}))
     maybeSingle (static method: GraphqlError? Function({int depth = 0, int seed = 0}))
     single (static method: GraphqlError Function({int depth = 0, int seed = 0}))
+  GraphqlErrorWireFixtures (class extends Object):
+    corruptMaps (static method: List<Map<String, Object?>> Function())
+    validMap (static method: Map<String, Object?> Function({int seed = 0}))
   GraphqlFailureMapper (class extends Object, abstract, final):
     fromException (static method: AppFailure Function(Object, [StackTrace?]))
     fromGraphqlErrors (static method: AppFailure Function(List<GraphqlError>, {Map<String, String> headers = {}, Uri? requestUri, int? statusCode}))
@@ -184,6 +187,9 @@ package:zuraffa_graphql/zuraffa_graphql.dart:
     list (static method: List<GraphqlRequest> Function({int count = 10}))
     maybeSingle (static method: GraphqlRequest? Function({int depth = 0, int seed = 0}))
     single (static method: GraphqlRequest Function({int depth = 0, int seed = 0}))
+  GraphqlRequestWireFixtures (class extends Object):
+    corruptMaps (static method: List<Map<String, Object?>> Function())
+    validMap (static method: Map<String, Object?> Function({int seed = 0}))
   GraphqlResponseEnvelope (class<T> extends Object, final):
     new (const constructor: GraphqlResponseEnvelope<T> Function({T? data, List<GraphqlError> errors = [], Map<String, Object?> extensions = {}, Map<String, String> headers = {}, int? statusCode}))
     data (getter: T?)
@@ -225,6 +231,9 @@ package:zuraffa_graphql/zuraffa_graphql.dart:
     list (static method: List<GraphqlSourceLocation> Function({int count = 10}))
     maybeSingle (static method: GraphqlSourceLocation? Function({int depth = 0, int seed = 0}))
     single (static method: GraphqlSourceLocation Function({int depth = 0, int seed = 0}))
+  GraphqlSourceLocationWireFixtures (class extends Object):
+    corruptMaps (static method: List<Map<String, Object?>> Function())
+    validMap (static method: Map<String, Object?> Function({int seed = 0}))
   GraphqlSyncPushVariables (class<T extends ZorphyEntityBase<K>, K> extends Object, final):
     new (const constructor: GraphqlSyncPushVariables<T, K> Function({required String idempotencyKey, required Map<K, ZorphyPatch<T>> patches}))
     idempotencyKey (getter: String)
@@ -284,6 +293,9 @@ package:zuraffa_graphql/zuraffa_graphql.dart:
     list (static method: List<GraphqlUpload> Function({int count = 10}))
     maybeSingle (static method: GraphqlUpload? Function({int depth = 0, int seed = 0}))
     single (static method: GraphqlUpload Function({int depth = 0, int seed = 0}))
+  GraphqlUploadWireFixtures (class extends Object):
+    corruptMaps (static method: List<Map<String, Object?>> Function())
+    validMap (static method: Map<String, Object?> Function({int seed = 0}))
   GraphqlWebSocket (class extends Object, abstract, interface):
     messages (getter: Stream<Object?>)
     ready (getter: Future<void>)
@@ -333,6 +345,9 @@ package:zuraffa_graphql/zuraffa_graphql.dart:
     list (static method: List<GraphqlWireResponse> Function({int count = 10}))
     maybeSingle (static method: GraphqlWireResponse? Function({int depth = 0, int seed = 0}))
     single (static method: GraphqlWireResponse Function({int depth = 0, int seed = 0}))
+  GraphqlWireResponseWireFixtures (class extends Object):
+    corruptMaps (static method: List<Map<String, Object?>> Function())
+    validMap (static method: Map<String, Object?> Function({int seed = 0}))
   HeaderInterceptor (class extends GraphqlInterceptor, final):
     new (const constructor: HeaderInterceptor Function({required Map<String, String> Function(ZfaContext) headers}))
     headers (getter: Map<String, String> Function(ZfaContext))
@@ -426,34 +441,34 @@ package:http/src/client.dart (^1.7.0):
   Client (referenced)
 package:web_socket_channel/src/channel.dart (^3.0.3):
   WebSocketChannel (referenced)
-package:zorphy_annotation/src/archetype_bases.dart (^3.11.8):
+package:zorphy_annotation/src/archetype_bases.dart (^5.0.0):
   ZorphyBoundedWireEncodable (referenced)
   ZorphyEntityBase (referenced)
   ZorphyValueBase (referenced)
-package:zorphy_annotation/src/boundary.dart (^3.11.8):
+package:zorphy_annotation/src/boundary.dart (^5.0.0):
   ZorphyBoundaryResult (referenced)
-package:zorphy_annotation/src/lens.dart (^3.11.8):
+package:zorphy_annotation/src/lens.dart (^5.0.0):
   ZorphyLens (referenced)
-package:zorphy_annotation/src/patch.dart (^3.11.8):
+package:zorphy_annotation/src/patch.dart (^5.0.0):
   ZorphyPatch (referenced)
-package:zorphy_annotation/src/zorphy_entity_descriptor.dart (^3.11.8):
+package:zorphy_annotation/src/zorphy_entity_descriptor.dart (^5.0.0):
   ZorphyValueDescriptor (referenced)
-package:zorphy_annotation/src/zorphy_field.dart (^3.11.8):
+package:zorphy_annotation/src/zorphy_field.dart (^5.0.0):
   ZorphyField (referenced)
-package:zorphy_annotation/src/zorphy_wire_mode.dart (^3.11.8):
+package:zorphy_annotation/src/zorphy_wire_mode.dart (^5.0.0):
   ZorphyWireMode (referenced)
-package:zuraffa_core/src/durable/module/zfa_module.dart (^8.0.0-dev.72):
+package:zuraffa_core/src/durable/module/zfa_module.dart (^8.0.0-dev.76):
   ZfaModule (referenced)
-package:zuraffa_core/src/durable/sync/zfa_sync_transport.dart (^8.0.0-dev.72):
+package:zuraffa_core/src/durable/sync/zfa_sync_transport.dart (^8.0.0-dev.76):
   ZfaSyncPull (referenced)
   ZfaSyncTransport (referenced)
-package:zuraffa_core/src/runtime/context/zfa_clock.dart (^8.0.0-dev.72):
+package:zuraffa_core/src/runtime/context/zfa_clock.dart (^8.0.0-dev.76):
   ZfaClock (referenced)
-package:zuraffa_core/src/runtime/context/zfa_context.dart (^8.0.0-dev.72):
+package:zuraffa_core/src/runtime/context/zfa_context.dart (^8.0.0-dev.76):
   ZfaContext (referenced)
-package:zuraffa_core/src/runtime/failure/app_failure.dart (^8.0.0-dev.72):
+package:zuraffa_core/src/runtime/failure/app_failure.dart (^8.0.0-dev.76):
   AppFailure (referenced)
-package:zuraffa_core/src/runtime/failure/result.dart (^8.0.0-dev.72):
+package:zuraffa_core/src/runtime/failure/result.dart (^8.0.0-dev.76):
   Result (referenced)
-package:zuraffa_core/src/runtime/pipeline/zfa_middleware.dart (^8.0.0-dev.72):
+package:zuraffa_core/src/runtime/pipeline/zfa_middleware.dart (^8.0.0-dev.76):
   ZfaMiddleware (referenced)

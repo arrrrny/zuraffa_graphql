@@ -10,5 +10,10 @@ targets:
         enabled: true
         generate_for:
           - lib/**
+        # zorphy 5.0.0 (#1730) splits emissions over the default 4000-line cap
+        # into grouped partN files that each library must declare; this package
+        # keeps the single colocated part shape.
+        options:
+          grouped_part_threshold: 0
       source_gen|combining_builder:
         enabled: false

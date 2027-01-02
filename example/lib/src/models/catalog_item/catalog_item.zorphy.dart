@@ -359,8 +359,11 @@ final class CatalogItemPatch implements ZorphyPatch<CatalogItem> {
   }
 
   static ZorphyBoundaryResult<CatalogItemPatch> fromWire(
-    Map<String, Object?> raw,
-  ) {
+    Map<String, Object?> raw, {
+    ZorphyWireMode mode = ZorphyWireMode.tolerant,
+    int depth = 0,
+    int maxDepth = 64,
+  }) {
     final violations = <FieldViolation>[];
     final ops = ZorphyPatchWire.opsOf(raw, '', violations);
     final prefix = ZorphyPatchWire.opsPathOf(raw);
@@ -615,6 +618,37 @@ final class _CatalogItemDescriptor
         ZorphySingleKeyDigestible<CatalogItem> {
   const _CatalogItemDescriptor._();
 
+  static final List<ZorphyDescriptorField<CatalogItem, Object?>>
+  _descriptorAllFields = [
+    (ZorphyDescriptorField<CatalogItem, Object?>(
+      'id',
+      (entity) => entity.id,
+      (entity, value) => entity.copyWith(id: value as String),
+    )),
+    (ZorphyDescriptorField<CatalogItem, Object?>(
+      'name',
+      (entity) => entity.name,
+      (entity, value) => entity.copyWith(name: value as String),
+    )),
+    (ZorphyDescriptorField<CatalogItem, Object?>(
+      'priceCents',
+      (entity) => entity.priceCents,
+      (entity, value) => entity.copyWith(priceCents: value as int),
+    )),
+  ];
+
+  static final List<String> _descriptorPointers = [
+    CatalogItem.idPointer,
+    CatalogItem.namePointer,
+    CatalogItem.priceCentsPointer,
+  ];
+
+  static final List<String> _descriptorWirePointers = [
+    CatalogItem.idPointer,
+    CatalogItem.namePointer,
+    CatalogItem.priceCentsPointer,
+  ];
+
   String get typeName {
     return 'CatalogItem';
   }
@@ -628,9 +662,9 @@ final class _CatalogItemDescriptor
     return null;
   }
 
-  List<Field<CatalogItem, Object?>> get principalKeyFields {
+  List<ZorphyDescriptorField<CatalogItem, Object?>> get principalKeyFields {
     return [
-      Field<CatalogItem, Object?>(
+      ZorphyDescriptorField<CatalogItem, Object?>(
         'id',
         (entity) => entity.id,
         (entity, value) => entity.copyWith(id: value as String),
@@ -638,7 +672,7 @@ final class _CatalogItemDescriptor
     ];
   }
 
-  Field<CatalogItem, Object?> get principalKeyField {
+  ZorphyDescriptorField<CatalogItem, Object?> get principalKeyField {
     return principalKeyFields.single;
   }
 
@@ -702,19 +736,19 @@ final class _CatalogItemDescriptor
     return BoundaryOk(c0 as String);
   }
 
-  List<Field<CatalogItem, Object?>> get fields {
+  List<ZorphyDescriptorField<CatalogItem, Object?>> get fields {
     return [
-      Field<CatalogItem, Object?>(
+      ZorphyDescriptorField<CatalogItem, Object?>(
         'id',
         (entity) => entity.id,
         (entity, value) => entity.copyWith(id: value as String),
       ),
-      Field<CatalogItem, Object?>(
+      ZorphyDescriptorField<CatalogItem, Object?>(
         'name',
         (entity) => entity.name,
         (entity, value) => entity.copyWith(name: value as String),
       ),
-      Field<CatalogItem, Object?>(
+      ZorphyDescriptorField<CatalogItem, Object?>(
         'priceCents',
         (entity) => entity.priceCents,
         (entity, value) => entity.copyWith(priceCents: value as int),
@@ -773,23 +807,15 @@ final class _CatalogItemDescriptor
     return entity.id;
   }
 
-  Field<CatalogItem, Object?>? fieldByPath(String jsonPointer) {
-    final name = jsonPointer.startsWith('/')
-        ? jsonPointer.substring(1)
-        : jsonPointer;
-    for (final field in fields) {
-      if (field.name == name) return field;
-    }
-    return null;
+  ZorphyDescriptorField<CatalogItem, Object?>? fieldByPath(String jsonPointer) {
+    return _descriptorByPointer(jsonPointer);
   }
 
   Set<String> conflictingPaths(
     ZorphyPatch<CatalogItem> a,
     ZorphyPatch<CatalogItem> b,
   ) {
-    final mine = a.toWire().keys.toSet();
-    final theirs = b.toWire().keys.toSet();
-    return <String>{for (final key in mine.intersection(theirs)) '/$key'};
+    return a.conflictingPaths(b);
   }
 
   ZorphyPatch<CatalogItem> composePatches(
@@ -797,5 +823,23 @@ final class _CatalogItemDescriptor
     ZorphyPatch<CatalogItem> next,
   ) {
     return base.compose(next);
+  }
+
+  static ZorphyDescriptorField<CatalogItem, Object?>? _descriptorByPointer(
+    String pointer,
+  ) {
+    final trimmed = pointer.startsWith('/') ? pointer.substring(1) : pointer;
+    final tokens = trimmed
+        .split('/')
+        .map((t) => t.replaceAll('~1', '/').replaceAll('~0', '~'))
+        .toList();
+    final canonical = '/${tokens.join('/')}';
+    for (var i = 0; i < _descriptorAllFields.length; i++) {
+      if (_descriptorPointers[i] == canonical ||
+          _descriptorWirePointers[i] == canonical) {
+        return _descriptorAllFields[i];
+      }
+    }
+    return null;
   }
 }

@@ -15,10 +15,10 @@ jobs:
   # test suite — from the pinned zuraffa_ci reusable workflow. The caller
   # declares zuraffa_ci in dev_dependencies, so `dart run zuraffa_ci:zci`
   # resolves from its own package config (see the reusable workflow header).
-  # Pinned to the full commit SHA of zuraffa_ci v1.5.14.
+  # Pinned to the full commit SHA of zuraffa_ci v1.5.15.
   dart:
     if: github.event.action != 'closed'
-    uses: arrrrny/zuraffa_ci/.github/workflows/reusable-dart.yml@63a86d3882e3a3d6309dbdf4a6b19d2bb4d176fa
+    uses: arrrrny/zuraffa_ci/.github/workflows/reusable-dart.yml@e71a8df69904b12087016970b49d3de02d982f7d
 
   # Repo-specific gate: the 100% line-coverage gate and the fail-closed coverage
   # floor ratchet. The reusable test job runs a plain `dart test` and does not
