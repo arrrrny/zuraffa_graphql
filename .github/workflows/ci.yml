@@ -53,8 +53,8 @@ jobs:
         run: dart pub get
       - name: Static security checks
         run: ./scripts/security_check.sh
-      - name: Public API snapshot is current
-        run: dart run scripts/api_snapshot.dart --check
+      - name: Public API summary is current
+        run: dart run api_summary --check
       - name: Package hygiene (publish dry run)
         run: dart pub publish --dry-run
 
